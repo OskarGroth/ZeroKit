@@ -183,12 +183,12 @@ public final class ShowcaseScenePayload {
 private enum ShowcaseStage3DStorageKey {}
 
 public extension RenderContext {
-    /// Showcase-owned 3D perspective stage state stored via `RenderContext.extensionStorage`
-    /// and flushed to `buffer(3)` (`ShowcaseFrameUniformsGPU`) in a pre-finish hook.
+    /// Showcase-owned 3D perspective stage state stored via per-frame `RenderContext.frameStorage`
+    /// (reset automatically on every `beginFrame(...)`) and flushed to `buffer(3)` (`ShowcaseFrameUniformsGPU`).
     var stage3D: StagePerspective3D {
-        get { (extensionStorage[ObjectIdentifier(ShowcaseStage3DStorageKey.self)] as? StagePerspective3D) ?? .flat }
+        get { (frameStorage[ObjectIdentifier(ShowcaseStage3DStorageKey.self)] as? StagePerspective3D) ?? .flat }
         set {
-            extensionStorage[ObjectIdentifier(ShowcaseStage3DStorageKey.self)] = newValue
+            frameStorage[ObjectIdentifier(ShowcaseStage3DStorageKey.self)] = newValue
             ensureShowcasePreFinishRegistered()
         }
     }

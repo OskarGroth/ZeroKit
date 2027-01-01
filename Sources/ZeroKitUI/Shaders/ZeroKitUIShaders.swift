@@ -104,7 +104,7 @@ vertex ZKUIQuadOut mediaCardVertex(
     out.screenUV = pixelPos / resolution;
     out.sampleUV = out.screenUV * frame.uvScale;
     out.uvScale = frame.uvScale;
-    out.invRes = 1.0 / resolution;
+    out.invRes = frame.uvScale / resolution;
     out.pixelPos = pixelPos;
     out.localClipPos = localClipPos;
     out.rect = inst.rect;
@@ -318,7 +318,7 @@ vertex ZKUIQuadOut zkUIEffectQuadVertex(
     out.screenUV = pixelPos / resolution;
     out.sampleUV = out.screenUV * frame.uvScale;
     out.uvScale = frame.uvScale;
-    out.invRes = 1.0 / resolution;
+    out.invRes = frame.uvScale / resolution;
     out.pixelPos = pixelPos;
     out.localClipPos = localClipPos;
     out.rect = inst.rect;
@@ -596,6 +596,7 @@ fragment float4 liquidFieldFragment(
 
 struct ZKUIAuroraUniforms {
     float2 resolution;
+    float2 pad;
     float4 baseColor;
     float4 tintColor;
     float4 secondaryTintColor;
@@ -609,6 +610,9 @@ fragment float4 uiAuroraFragment(
     ZKUIQuadOut in [[stage_in]],
     constant ZKUIAuroraUniforms& u [[buffer(0)]]
 ) {
+    if (isClippedDual(in.position.xy, in.localClipPos, in.clipRect)) {
+        discard_fragment();
+    }
     float2 px = in.localTopLeft;
     float availW = max(1.0, u.resolution.x - u.leadingInsetPx);
     float centerX = u.leadingInsetPx + availW * 0.5;
@@ -640,7 +644,7 @@ fragment float4 uiAuroraFragment(
         rgb = base + primaryTint * (glow * primaryStrength) + secondaryTint * (glow2 * secondaryStrength);
     }
     float dither = (interleavedGradientNoise(in.position.xy) - interleavedGradientNoise(in.position.xy + float2(13.0, 29.0))) / 255.0;
-    return float4(saturate(rgb + dither), 1.0);
+    return float4(saturate(rgb + dither), saturate(in.params0.w));
 }
 """#
 

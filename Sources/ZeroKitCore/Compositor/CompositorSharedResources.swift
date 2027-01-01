@@ -1047,8 +1047,8 @@ public final class CompositorSharedResources {
         let cardVF = activeOverride?.cardVertexFunction ?? "texturedQuadVertex"
         let cardFF = activeOverride?.cardFragmentFunction ?? "texturedQuadFragment"
         // Validate explicit ABI range up front before cache lookup.
-        if let explicitABI = activeOverride?.cardShaderInterfaceVersion, explicitABI != 1 && explicitABI != 2 {
-            throw CompositorError.failedToCompileShaders("Unsupported cardShaderInterfaceVersion \(explicitABI) (expected 1 or 2)")
+        if let explicitABI = activeOverride?.cardShaderInterfaceVersion, explicitABI != 2 {
+            throw CompositorError.failedToCompileShaders("Unsupported cardShaderInterfaceVersion \(explicitABI) (expected 2)")
         }
         // Key by compiled shader identity (not requested ABI), then validate any explicit ABI request
         // against the cached compiled reflection ABI so cache order can never bypass mismatch detection.

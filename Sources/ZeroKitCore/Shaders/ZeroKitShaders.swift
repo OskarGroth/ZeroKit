@@ -2322,7 +2322,7 @@ fragment float4 uiLiquidGlassFragment(
     UIVertexOut in [[stage_in]],
     texture2d<float> glassMipTex [[texture(0)]]
 ) {
-    if (isClippedDual(in.position.xy, in.pixelPos, in.clipRect)) {
+    if (isClippedDual(in.position.xy, in.rect.xy + in.localTopLeft, in.clipRect)) {
         discard_fragment();
     }
     return evaluateMode1LiquidGlass(in, glassMipTex, true, true);

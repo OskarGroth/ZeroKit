@@ -1367,8 +1367,11 @@ public final class Compositor {
                 enc.setDepthStencilState(depthStencilState)
             }
             for pass in passes {
-                if !pass.extensionBytes.isEmpty {
-                    pass.extensionBytes.withUnsafeBytes { raw in
+                let bytes = !pass.extensionBytes.isEmpty
+                    ? pass.extensionBytes
+                    : (resources.hasShaderOverride ? [UInt8](repeating: 0, count: 64) : [])
+                if !bytes.isEmpty {
+                    bytes.withUnsafeBytes { raw in
                         if let base = raw.baseAddress {
                             enc.setVertexBytes(base, length: raw.count, index: 3)
                             enc.setFragmentBytes(base, length: raw.count, index: 3)
@@ -1386,8 +1389,11 @@ public final class Compositor {
         } else {
             var activeVibrancy: GlyphVibrancy? = nil
             for pass in passes {
-                if !pass.extensionBytes.isEmpty {
-                    pass.extensionBytes.withUnsafeBytes { raw in
+                let bytes = !pass.extensionBytes.isEmpty
+                    ? pass.extensionBytes
+                    : (resources.hasShaderOverride ? [UInt8](repeating: 0, count: 64) : [])
+                if !bytes.isEmpty {
+                    bytes.withUnsafeBytes { raw in
                         if let base = raw.baseAddress {
                             enc.setVertexBytes(base, length: raw.count, index: 3)
                             enc.setFragmentBytes(base, length: raw.count, index: 3)

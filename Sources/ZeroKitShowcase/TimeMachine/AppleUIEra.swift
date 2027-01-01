@@ -694,11 +694,7 @@ private final class AppleEraFrameState {
 
 internal extension RenderContext {
     private var currentEraState: AppleEraFrameState? {
-        guard let st = extensionStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState,
-              st.frameGeneration == frameGeneration else {
-            return nil
-        }
-        return st
+        frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState
     }
 
     private func getOrCreateEraState(eraProgress: Float, timeline: AppleUIEraTimeline) -> AppleEraFrameState {
@@ -708,17 +704,16 @@ internal extension RenderContext {
             return existing
         }
         let fresh = AppleEraFrameState(frameGeneration: frameGeneration, eraProgress: eraProgress, timeline: timeline)
-        extensionStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] = fresh
+        frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] = fresh
         return fresh
     }
 
     func ensureShowcasePreFinishRegistered() {
-        if let regGen = extensionStorage[ObjectIdentifier(ShowcasePreFinishRegisteredGenKey.self)] as? UInt64,
-           regGen == frameGeneration {
+        if frameStorage[ObjectIdentifier(ShowcasePreFinishRegisteredGenKey.self)] != nil {
             return
         }
-        extensionStorage[ObjectIdentifier(ShowcasePreFinishRegisteredGenKey.self)] = frameGeneration
-        registerPreFinishHook { ctx in
+        frameStorage[ObjectIdentifier(ShowcasePreFinishRegisteredGenKey.self)] = true
+        registerPostEmitHook { ctx in
             ctx.applyShowcasePostEmitPass()
         }
     }
@@ -732,6 +727,8 @@ internal extension RenderContext {
         let eraAux = SIMD4<Float>(retro, timeline.rawValue, eraProg, 0.0)
         let s3d = self.stage3D
         let hasStage3D = s3d.amount > 0.0001
+        var eraCardParam = SIMD4<Float>(eraProg, timeline.rawValue, 0, 0)
+        let eraCardParamBytes = withUnsafeBytes(of: &eraCardParam) { Array($0) }
 
         // 1. Purist post-emit Time Machine geometry morph (zero hooks in ZeroKitCore!)
         if isHistorical, let state, !state.postEmitApplied {
@@ -742,10 +739,8 @@ internal extension RenderContext {
             let w84 = AppleUIEra.weights(for: eraProg).w0
             let sw = AppleUIEra.semanticWeights(for: eraProg, timeline: timeline)
             let excluded = state.excluded
-            var eraCardParam = SIMD4<Float>(eraProg, timeline.rawValue, 0, 0)
-            let eraCardParamBytes = withUnsafeBytes(of: &eraCardParam) { Array($0) }
 
-            mutatePendingGeometry { layerUI, layerQuads, layerGlyphs, layerVL, layerVD in
+            mutatePendingGeometry { layerUI, layerQuads, layerGlyphs, layerVL, layerVD, layerHasOrderedGroups, layerOrderedGroups, orderedGroupGlyphCursors in
                 for l in 0..<layerUI.count {
                     let uiExcl = l < excluded.uiRanges.count ? excluded.uiRanges[l] : []
                     for i in 0..<layerUI[l].count {
@@ -870,56 +865,131 @@ internal extension RenderContext {
                         }
                     }
 
+                    // Helper: splices a demoted vibrant glyph into `layerGlyphs[l][p]` while preserving
+                    // exact `withOrderedGroup` painter order when ordered groups are active on layer `l`.
+                    let hasOrdered = l < layerHasOrderedGroups.count && layerHasOrderedGroups[l]
+                    func spliceDemotedGlyph(_ demoted: GlyphInstanceGPU, page p: Int, owningSliceIndex: Int?) {
+                        while layerGlyphs[l].count <= p { layerGlyphs[l].append([]) }
+                        guard hasOrdered, let sIdx = owningSliceIndex, sIdx < layerOrderedGroups[l].count else {
+                            layerGlyphs[l][p].append(demoted)
+                            return
+                        }
+                        // Ensure every ordered slice and cursor array covers page `p`
+                        for k in 0..<layerOrderedGroups[l].count {
+                            while layerOrderedGroups[l][k].glyphRanges.count <= p {
+                                let cur = layerOrderedGroups[l][k].glyphRanges.last?.upperBound ?? 0
+                                let pos = (k > 0 && p < layerOrderedGroups[l][k - 1].glyphRanges.count)
+                                    ? layerOrderedGroups[l][k - 1].glyphRanges[p].upperBound
+                                    : min(cur, layerGlyphs[l][p].count)
+                                layerOrderedGroups[l][k].glyphRanges.append(pos..<pos)
+                            }
+                        }
+                        let insertPos = min(layerOrderedGroups[l][sIdx].glyphRanges[p].upperBound, layerGlyphs[l][p].count)
+                        layerGlyphs[l][p].insert(demoted, at: insertPos)
+                        let curRange = layerOrderedGroups[l][sIdx].glyphRanges[p]
+                        layerOrderedGroups[l][sIdx].glyphRanges[p] = curRange.lowerBound..<(curRange.upperBound + 1)
+                        if sIdx + 1 < layerOrderedGroups[l].count {
+                            for k in (sIdx + 1)..<layerOrderedGroups[l].count {
+                                let r = layerOrderedGroups[l][k].glyphRanges[p]
+                                layerOrderedGroups[l][k].glyphRanges[p] = (r.lowerBound + 1)..<(r.upperBound + 1)
+                            }
+                        }
+                        while orderedGroupGlyphCursors[l].count <= p { orderedGroupGlyphCursors[l].append(0) }
+                        if orderedGroupGlyphCursors[l][p] >= insertPos {
+                            orderedGroupGlyphCursors[l][p] += 1
+                        }
+                    }
+
                     // Vibrant lighter -> may demote to standard `.none` alpha in historical eras
                     let vlExclPages = l < excluded.vlRanges.count ? excluded.vlRanges[l] : []
                     for p in 0..<layerVL[l].count {
                         let pExcl = p < vlExclPages.count ? vlExclPages[p] : []
-                        var kept: [GlyphInstanceGPU] = []
-                        kept.reserveCapacity(layerVL[l][p].count)
-                        for i in 0..<layerVL[l][p].count {
-                            var g = layerVL[l][p][i]
-                            if EraExcludedSpans.contains(i, in: pExcl) || g.flags.x > 0.5 {
-                                kept.append(g)
-                                continue
+                        if hasOrdered {
+                            for i in 0..<layerVL[l][p].count {
+                                var g = layerVL[l][p][i]
+                                if EraExcludedSpans.contains(i, in: pExcl) || g.flags.x > 0.5 { continue }
+                                let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .plusLighter, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
+                                g.color = morphed.color
+                                if eraProg < 1.0 { g.flags.w = w84 }
+                                if morphed.vibrancy == .plusLighter {
+                                    layerVL[l][p][i] = g
+                                } else {
+                                    var suppressed = g
+                                    suppressed.color.w = 0
+                                    layerVL[l][p][i] = suppressed
+                                    g.flags.z = Float(morphed.vibrancy.rawValue)
+                                    let owner = layerOrderedGroups[l].firstIndex { p < $0.vibrantLighterRanges.count && $0.vibrantLighterRanges[p].contains(i) }
+                                    spliceDemotedGlyph(g, page: p, owningSliceIndex: owner)
+                                }
                             }
-                            let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .plusLighter, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
-                            g.color = morphed.color
-                            if eraProg < 1.0 { g.flags.w = w84 }
-                            if morphed.vibrancy == .plusLighter {
-                                kept.append(g)
-                            } else {
-                                g.flags.z = Float(morphed.vibrancy.rawValue)
-                                while layerGlyphs[l].count <= p { layerGlyphs[l].append([]) }
-                                layerGlyphs[l][p].append(g)
+                        } else {
+                            var kept: [GlyphInstanceGPU] = []
+                            kept.reserveCapacity(layerVL[l][p].count)
+                            for i in 0..<layerVL[l][p].count {
+                                var g = layerVL[l][p][i]
+                                if EraExcludedSpans.contains(i, in: pExcl) || g.flags.x > 0.5 {
+                                    kept.append(g)
+                                    continue
+                                }
+                                let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .plusLighter, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
+                                g.color = morphed.color
+                                if eraProg < 1.0 { g.flags.w = w84 }
+                                if morphed.vibrancy == .plusLighter {
+                                    kept.append(g)
+                                } else {
+                                    g.flags.z = Float(morphed.vibrancy.rawValue)
+                                    while layerGlyphs[l].count <= p { layerGlyphs[l].append([]) }
+                                    layerGlyphs[l][p].append(g)
+                                }
                             }
+                            layerVL[l][p] = kept
                         }
-                        layerVL[l][p] = kept
                     }
 
                     // Vibrant darker -> may demote to standard `.none` alpha in historical eras
                     let vdExclPages = l < excluded.vdRanges.count ? excluded.vdRanges[l] : []
                     for p in 0..<layerVD[l].count {
                         let pExcl = p < vdExclPages.count ? vdExclPages[p] : []
-                        var kept: [GlyphInstanceGPU] = []
-                        kept.reserveCapacity(layerVD[l][p].count)
-                        for i in 0..<layerVD[l][p].count {
-                            var g = layerVD[l][p][i]
-                            if EraExcludedSpans.contains(i, in: pExcl) || g.flags.x > 0.5 {
-                                kept.append(g)
-                                continue
+                        if hasOrdered {
+                            for i in 0..<layerVD[l][p].count {
+                                var g = layerVD[l][p][i]
+                                if EraExcludedSpans.contains(i, in: pExcl) || g.flags.x > 0.5 { continue }
+                                let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .plusDarker, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
+                                g.color = morphed.color
+                                if eraProg < 1.0 { g.flags.w = w84 }
+                                if morphed.vibrancy == .plusDarker {
+                                    layerVD[l][p][i] = g
+                                } else {
+                                    var suppressed = g
+                                    suppressed.color.w = 0
+                                    layerVD[l][p][i] = suppressed
+                                    g.flags.z = Float(morphed.vibrancy.rawValue)
+                                    let owner = layerOrderedGroups[l].firstIndex { p < $0.vibrantDarkerRanges.count && $0.vibrantDarkerRanges[p].contains(i) }
+                                    spliceDemotedGlyph(g, page: p, owningSliceIndex: owner)
+                                }
                             }
-                            let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .plusDarker, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
-                            g.color = morphed.color
-                            if eraProg < 1.0 { g.flags.w = w84 }
-                            if morphed.vibrancy == .plusDarker {
-                                kept.append(g)
-                            } else {
-                                g.flags.z = Float(morphed.vibrancy.rawValue)
-                                while layerGlyphs[l].count <= p { layerGlyphs[l].append([]) }
-                                layerGlyphs[l][p].append(g)
+                        } else {
+                            var kept: [GlyphInstanceGPU] = []
+                            kept.reserveCapacity(layerVD[l][p].count)
+                            for i in 0..<layerVD[l][p].count {
+                                var g = layerVD[l][p][i]
+                                if EraExcludedSpans.contains(i, in: pExcl) || g.flags.x > 0.5 {
+                                    kept.append(g)
+                                    continue
+                                }
+                                let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .plusDarker, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
+                                g.color = morphed.color
+                                if eraProg < 1.0 { g.flags.w = w84 }
+                                if morphed.vibrancy == .plusDarker {
+                                    kept.append(g)
+                                } else {
+                                    g.flags.z = Float(morphed.vibrancy.rawValue)
+                                    while layerGlyphs[l].count <= p { layerGlyphs[l].append([]) }
+                                    layerGlyphs[l][p].append(g)
+                                }
                             }
+                            layerVD[l][p] = kept
                         }
-                        layerVD[l][p] = kept
                     }
                 }
             }
@@ -927,6 +997,19 @@ internal extension RenderContext {
             disableFastUIPaths = true
             auditSkipContrastCheck = true
             backdropAuxParams = SIMD2<Float>(retro, timeline.rawValue)
+        } else {
+            // Even in modern 2026 mode, route Showcase procedural-art cards (mediaMode > 2.5) through ShowcasePipelines.eraMediaCard
+            // so all 8 Showcase procedural art archetypes render identically without popping at eraProgress = 4.99.
+            mutatePendingGeometry { _, layerQuads, _, _, _, _, _, _ in
+                for l in 0..<layerQuads.count {
+                    for i in 0..<layerQuads[l].count {
+                        if layerQuads[l][i].customPipeline === ZeroKitUIPipelines.mediaCard && layerQuads[l][i].instance.params2.x > 2.5 {
+                            layerQuads[l][i].customPipeline = ShowcasePipelines.eraMediaCard
+                            layerQuads[l][i].fragmentUniforms = eraCardParamBytes
+                        }
+                    }
+                }
+            }
         }
 
         // 2. Pack ShowcaseFrameUniformsGPU into buffer(3) (base + per-layer Stage3D overrides)
@@ -947,36 +1030,22 @@ internal extension RenderContext {
                 )
                 setShaderExtensionUniforms(layerExt, forLayer: layer)
             }
-            if userPayload == nil {
-                userPayload = ShowcaseScenePayload(stage3D: s3d, eraAux: eraAux)
-            }
+            sceneAttachments[ObjectIdentifier(ShowcaseScenePayload.self)] = ShowcaseScenePayload(stage3D: s3d, eraAux: eraAux)
         }
     }
 }
 
 public extension RenderContext {
     var eraProgress: Float {
-        guard let st = extensionStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState,
-              st.frameGeneration == frameGeneration else {
-            return AppleUIEra.maxProgress
-        }
-        return st.eraProgress
+        (frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState)?.eraProgress ?? AppleUIEra.maxProgress
     }
 
     var eraTimeline: AppleUIEraTimeline {
-        guard let st = extensionStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState,
-              st.frameGeneration == frameGeneration else {
-            return .platformDefault
-        }
-        return st.timeline
+        (frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState)?.timeline ?? .platformDefault
     }
 
     var lockModernChrome: Bool {
-        guard let st = extensionStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState,
-              st.frameGeneration == frameGeneration else {
-            return false
-        }
-        return st.suspendDepth > 0
+        ((frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState)?.suspendDepth ?? 0) > 0
     }
 
     func beginFrame(
@@ -1047,8 +1116,7 @@ public extension RenderContext {
     }
 
     func withoutStyleTransform(_ body: () -> Void) {
-        guard let state = extensionStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState,
-              state.frameGeneration == frameGeneration,
+        guard let state = frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState,
               state.isHistorical else {
             body()
             return

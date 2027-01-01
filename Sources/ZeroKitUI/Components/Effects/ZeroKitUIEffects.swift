@@ -72,6 +72,7 @@ public struct AuroraBackgroundState: Sendable {
 
 private struct ZKUIAuroraUniformsGPU {
     var resolution: SIMD2<Float>
+    var pad: SIMD2<Float> = .zero
     var baseColor: SIMD4<Float>
     var tintColor: SIMD4<Float>
     var secondaryTintColor: SIMD4<Float>

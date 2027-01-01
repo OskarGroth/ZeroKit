@@ -26,12 +26,11 @@ private final class DesignFrameState {
 
 public extension RenderContext {
     private var designFrameState: DesignFrameState {
-        if let existing = extensionStorage[ObjectIdentifier(DesignFrameStateStorageKey.self)] as? DesignFrameState,
-           existing.frameGeneration == frameGeneration {
+        if let existing = frameStorage[ObjectIdentifier(DesignFrameStateStorageKey.self)] as? DesignFrameState {
             return existing
         }
         let fresh = DesignFrameState(frameGeneration: frameGeneration)
-        extensionStorage[ObjectIdentifier(DesignFrameStateStorageKey.self)] = fresh
+        frameStorage[ObjectIdentifier(DesignFrameStateStorageKey.self)] = fresh
         return fresh
     }
 

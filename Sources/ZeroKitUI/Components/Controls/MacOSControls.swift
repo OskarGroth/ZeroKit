@@ -503,8 +503,8 @@ private enum SuppressGlassLiftLensKey {}
 public extension RenderContext {
     /// When `true`, suppresses macOS 26/27 Liquid Glass `LiftLayer` press-inflation bubbles on controls.
     var suppressesGlassLiftLens: Bool {
-        get { (extensionStorage[ObjectIdentifier(SuppressGlassLiftLensKey.self)] as? Bool) ?? false }
-        set { extensionStorage[ObjectIdentifier(SuppressGlassLiftLensKey.self)] = newValue }
+        get { (frameStorage[ObjectIdentifier(SuppressGlassLiftLensKey.self)] as? Bool) ?? false }
+        set { frameStorage[ObjectIdentifier(SuppressGlassLiftLensKey.self)] = newValue }
     }
 }
 

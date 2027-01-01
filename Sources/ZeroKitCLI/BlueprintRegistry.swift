@@ -1073,6 +1073,17 @@ extension ZeroKitCLI {
             return 2
         }
 
+        let tmpUpstream = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("zerokit-diff-\(UUID().uuidString)-\(upstreamFilename)")
+        defer { try? FileManager.default.removeItem(at: tmpUpstream) }
+        do {
+            let expectedPayload = try loadCopiedBlueprintPayload(from: upstreamURL)
+            try expectedPayload.write(to: tmpUpstream, options: .atomic)
+        } catch {
+            fputs("Failed to stage upstream blueprint \(upstreamFilename): \(error.localizedDescription)\n", stderr)
+            return 2
+        }
+
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/diff")
         proc.arguments = [
@@ -1080,7 +1091,7 @@ extension ZeroKitCLI {
             "--label", "upstream/\(upstreamFilename)",
             "--label", "local/\(URL(fileURLWithPath: localPath).lastPathComponent)",
             "--",
-            upstreamURL.path,
+            tmpUpstream.path,
             localPath
         ]
         let outPipe = Pipe()

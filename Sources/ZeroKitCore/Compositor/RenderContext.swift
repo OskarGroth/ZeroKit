@@ -44,10 +44,17 @@ public final class RenderContext {
     }
     /// Semantic ID of the control currently pressed with the pointer inside its bounds (set by host view).
     public var pressedElementID: String? = nil
-    /// Type-safe per-context extension storage allowing higher-level modules (`ZeroKitUI`, Showcase, apps)
-    /// to attach scoped state (e.g. `Theme`, design tokens, custom camera/effect state) without bloating `ZeroKitCore`.
+    /// Type-safe persistent per-context extension storage allowing higher-level modules (`ZeroKitUI`, Showcase, apps)
+    /// to attach persistent context config (e.g. `Theme`) without bloating `ZeroKitCore`.
+    /// Copied across contexts by `copyExtensionStorage(from:)`.
     public var extensionStorage: [ObjectIdentifier: Any] = [:]
-    /// Copies all `extensionStorage` entries from `other` into this context (useful for headless/offscreen snapshot contexts).
+    /// Type-safe per-frame extension storage cleared automatically on every `beginFrame(...)`
+    /// and never shared across contexts by `copyExtensionStorage(from:)`.
+    public var frameStorage: [ObjectIdentifier: Any] = [:]
+    /// Type-safe per-frame attachments forwarded immutably onto `RenderScene.sceneAttachments` (cleared on `beginFrame`).
+    public var sceneAttachments: [ObjectIdentifier: Any] = [:]
+    /// Copies persistent `extensionStorage` entries and `beginFrameHooks` from `other` into this context
+    /// without aliasing per-frame `frameStorage` state.
     public func copyExtensionStorage(from other: RenderContext) {
         self.extensionStorage = other.extensionStorage
         self.beginFrameHooks = other.beginFrameHooks
@@ -59,8 +66,15 @@ public final class RenderContext {
     }
     private var preFinishHooks: [(RenderContext) -> Void] = []
     /// Registers a per-frame callback invoked at the start of `finishScene()` (cleared automatically on `beginFrame`).
+    /// Use for emitting late frame geometry (e.g. automatic focus rings) before post-emit transforms run.
     public func registerPreFinishHook(_ hook: @escaping (RenderContext) -> Void) {
         preFinishHooks.append(hook)
+    }
+    private var postEmitHooks: [(RenderContext) -> Void] = []
+    /// Registers a per-frame callback invoked in `finishScene()` AFTER `preFinishHooks` and `onBeforeFinishScene`
+    /// (ideal for post-emit geometry transforms such as Showcase Time Machine or Stage3D uniform packing).
+    public func registerPostEmitHook(_ hook: @escaping (RenderContext) -> Void) {
+        postEmitHooks.append(hook)
     }
 
     /// Smooth `[0...1]` mid-tone danger-zone boost derived from `behindWindowLuma` (`0` near pure black/white,
@@ -416,7 +430,10 @@ public final class RenderContext {
         self.glassTintAmount = max(0.0, min(1.0, glassTintAmount))
         self.systemAccentColor = systemAccentColor
         self.isLightMode = isLightMode
+        self.frameStorage.removeAll(keepingCapacity: true)
+        self.sceneAttachments.removeAll(keepingCapacity: true)
         self.preFinishHooks.removeAll(keepingCapacity: true)
+        self.postEmitHooks.removeAll(keepingCapacity: true)
         self.shaderExtensionUniforms.removeAll(keepingCapacity: true)
         self.layerShaderExtensionUniforms.removeAll(keepingCapacity: true)
         self.disableFastUIPaths = false
@@ -940,17 +957,30 @@ public final class RenderContext {
         )
     }
 
-    /// Provides mutable in-place access to pending per-layer GPU geometry immediately before `finishScene()` packages `RenderScene`.
+    /// Provides mutable in-place access to pending per-layer GPU geometry and ordered-group metadata
+    /// immediately before `finishScene()` packages `RenderScene`.
     @_spi(ZeroKitGPU) public func mutatePendingGeometry(
         _ body: (
             _ layerUI: inout [[UIInstanceGPU]],
             _ layerQuads: inout [[TexturedQuadDrawCommand]],
             _ layerGlyphs: inout [[[GlyphInstanceGPU]]],
             _ layerVibrantLighterGlyphs: inout [[[GlyphInstanceGPU]]],
-            _ layerVibrantDarkerGlyphs: inout [[[GlyphInstanceGPU]]]
+            _ layerVibrantDarkerGlyphs: inout [[[GlyphInstanceGPU]]],
+            _ layerHasOrderedGroups: [Bool],
+            _ layerOrderedGroups: inout [[OrderedDrawGroupSlice]],
+            _ orderedGroupGlyphCursors: inout [[Int]]
         ) -> Void
     ) {
-        body(&layerUI, &layerQuads, &layerGlyphs, &layerVibrantLighterGlyphs, &layerVibrantDarkerGlyphs)
+        body(
+            &layerUI,
+            &layerQuads,
+            &layerGlyphs,
+            &layerVibrantLighterGlyphs,
+            &layerVibrantDarkerGlyphs,
+            layerHasOrderedGroups,
+            &layerOrderedGroups,
+            &orderedGroupGlyphCursors
+        )
     }
 
     /// Optional host callback invoked immediately before `finishScene()` finalizes the immutable `RenderScene`.
@@ -963,11 +993,15 @@ public final class RenderContext {
     }
 
     public func finishScene() -> RenderScene {
-        let hooks = preFinishHooks
-        for hook in hooks {
+        let preHooks = preFinishHooks
+        for hook in preHooks {
             hook(self)
         }
         onBeforeFinishScene?(self)
+        let postHooks = postEmitHooks
+        for hook in postHooks {
+            hook(self)
+        }
         let outLayerUI = layerUI
         let outLayerUIVibrancy = layerUIVibrancy
         var outLayerOrderedGroups = layerOrderedGroups
@@ -1087,6 +1121,7 @@ public final class RenderContext {
             needsSharpSceneTexture: resolvedNeedsSharpSceneTex,
             atlasGeneration: atlas.generation,
             userPayload: userPayload,
+            sceneAttachments: sceneAttachments,
             retainedFrameRefs: retainedFrameRefs,
             inspectorRedactedRectsPt: redactedRects,
             inspectorRedactedRegionIDs: sensitiveRegionIDs,
@@ -1528,7 +1563,9 @@ public final class RenderContext {
                         rgbaTexture: cmd.rgbaTexture,
                         videoYTexture: cmd.videoYTexture,
                         videoCbCrTexture: cmd.videoCbCrTexture,
-                        retainedRefs: cmd.retainedRefs
+                        retainedRefs: cmd.retainedRefs,
+                        customPipeline: cmd.customPipeline,
+                        fragmentUniforms: cmd.fragmentUniforms
                     )
                 }
             }

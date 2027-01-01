@@ -2913,7 +2913,7 @@ public enum ShowcaseRenderHooks {
 
     public static func makeARExtrusionHooks() -> CompositorRenderHooks {
         CompositorRenderHooks(preGlass: { ctx in
-            guard let payload = ctx.scene.userPayload as? ShowcaseScenePayload else { return 0 }
+            guard let payload = ctx.scene.sceneAttachments[ObjectIdentifier(ShowcaseScenePayload.self)] as? ShowcaseScenePayload else { return 0 }
             let s3d = payload.stage3D
             let arStr = s3d.effectStrength
             let extrudePx = (s3d.isActive(forLayer: RenderLayer.cardOverlays.rawValue) && arStr > 0.01 && s3d.glyphExtrudeDepthPt > 0.05)

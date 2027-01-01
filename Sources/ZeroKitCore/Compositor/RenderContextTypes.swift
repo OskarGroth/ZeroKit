@@ -366,7 +366,7 @@ public enum RenderLayer: Int, CaseIterable, Sendable {
 @_spi(ZeroKitGPU) public struct OrderedDrawGroupSlice: Sendable {
     public let uiRange: Range<Int>
     public let quadRange: Range<Int>
-    public let glyphRanges: [Range<Int>]
+    public var glyphRanges: [Range<Int>]
     public let vibrantLighterRanges: [Range<Int>]
     public let vibrantDarkerRanges: [Range<Int>]
 
@@ -840,6 +840,7 @@ public struct RenderScene {
     public let needsSharpSceneTexture: Bool
     public let atlasGeneration: UInt64
     public private(set) var userPayload: AnyObject?
+    public var sceneAttachments: [ObjectIdentifier: Any] = [:]
     public private(set) var retainedFrameRefs: [AnyObject]
     /// Screen-space bounding rects of any rendered `redactInInspector` fields (tracked even during
     /// `withHitsDisabled` dismissal animations and `withRigidBody` transforms so inspector PNGs never leak them).

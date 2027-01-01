@@ -781,6 +781,7 @@ public final class ShowcaseController: ZeroKitPageController {
         editorContexts.removeAll(keepingCapacity: true)
         selectableProse.beginFrame()
         lastPointerPt = pointerPt
+        ctx.ensureShowcasePreFinishRegistered()
         let activeEra = (activeTab == .timeMachine) ? lab12TimeMachine.eraProgress : eraProgress
         ctx.theme = activeTheme
         if let tintOverride = glassTintOverride {

@@ -124,7 +124,10 @@ public enum ZeroKitLinter {
         let rel = context.relativePath
         let filename = URL(fileURLWithPath: rel).lastPathComponent
         // Skip generated precompiled shader blobs and the linter itself.
-        if filename == "ZeroKitCompiledShaders.swift" || filename == "ZeroKitLinter.swift" {
+        if filename == "ZeroKitCompiledShaders.swift"
+            || filename == "ZeroKitUICompiledShaders.swift"
+            || filename == "ShowcaseCompiledShaders.swift"
+            || filename == "ZeroKitLinter.swift" {
             return []
         }
 
