@@ -409,8 +409,10 @@ public final class Compositor {
         }
         pendingIdleReclaim = false
         markOffscreenTargetsVolatileLocked()
+        let purgeCount = idlePurgeCount
         resources.markCompositorIdle(self)
         metricsLock.unlock()
+        ZeroKitSignposts.emitIdleReclaim(purgeCount: purgeCount)
         DispatchQueue.global(qos: .utility).async {
             malloc_zone_pressure_relief(nil, 0)
         }
@@ -442,8 +444,10 @@ public final class Compositor {
         pendingIdleReclaim = false
         idleReclaimGeneration &+= 1
         markOffscreenTargetsVolatileLocked()
+        let purgeCount = idlePurgeCount
         resources.markCompositorIdle(self)
         metricsLock.unlock()
+        ZeroKitSignposts.emitIdleReclaim(purgeCount: purgeCount)
         DispatchQueue.global(qos: .utility).async {
             malloc_zone_pressure_relief(nil, 0)
         }
@@ -602,11 +606,25 @@ public final class Compositor {
         }
         let waitResult = inflightSemaphore.wait(timeout: .now() + .milliseconds(20))
         if waitResult == .timedOut {
+            ZeroKitSignposts.emitDropped(reason: "inflight_timeout", vsyncMs: expectedVsyncMs)
             var skipped = lastMetrics
             skipped.wasSubmitted = false
             return skipped
         }
         let t0 = CACurrentMediaTime()
+        let encodeSignpost = ZeroKitSignposts.beginEncode()
+        var signpostSubmissionID: UInt64 = 0
+        var signpostDrawCalls = 0
+        var signpostSubmitted = false
+        defer {
+            ZeroKitSignposts.endEncode(
+                encodeSignpost,
+                submissionID: signpostSubmissionID,
+                drawCalls: signpostDrawCalls,
+                submitted: signpostSubmitted,
+                syncPresent: presentsWithTransaction
+            )
+        }
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
             inflightSemaphore.signal()
             var skipped = lastMetrics
@@ -632,17 +650,32 @@ public final class Compositor {
             return skipped
         }
         let drawCalls = graph.drawCalls
+        signpostDrawCalls = drawCalls
 
         let retainedRefs = collectRetainedRefs(scene)
         let sem = self.inflightSemaphore
         let resPool = self.resources
         let timingSlot = timingRing.reserveSubmissionSlot()
+        signpostSubmissionID = timingSlot.generation
 
         #if !targetEnvironment(simulator)
         if !presentsWithTransaction && !isIdleFinalFrame {
             let ring = self.timingRing
+            let submissionID = timingSlot.generation
             drawable.addPresentedHandler { presentedDrawable in
-                ring.recordPresented(slot: timingSlot, time: presentedDrawable.presentedTime, expectedVsyncMs: expectedVsyncMs)
+                let result = ring.recordPresentedWithResult(slot: timingSlot, time: presentedDrawable.presentedTime, expectedVsyncMs: expectedVsyncMs)
+                if result.recorded {
+                    ZeroKitSignposts.emitPresented(submissionID: submissionID, intervalMs: result.intervalMs)
+                    if result.missedFrames > 0 {
+                        ZeroKitSignposts.emitDropped(
+                            reason: "vsync_missed",
+                            submissionID: submissionID,
+                            missedFrames: result.missedFrames,
+                            intervalMs: result.intervalMs,
+                            vsyncMs: expectedVsyncMs
+                        )
+                    }
+                }
             }
         } else {
             // Both synchronous transaction resize and final idle frames break async presentation cadence;
@@ -651,7 +684,19 @@ public final class Compositor {
         }
         #else
         if !presentsWithTransaction && !isIdleFinalFrame {
-            timingRing.recordPresented(slot: timingSlot, time: CACurrentMediaTime(), expectedVsyncMs: expectedVsyncMs)
+            let result = timingRing.recordPresentedWithResult(slot: timingSlot, time: CACurrentMediaTime(), expectedVsyncMs: expectedVsyncMs)
+            if result.recorded {
+                ZeroKitSignposts.emitPresented(submissionID: timingSlot.generation, intervalMs: result.intervalMs)
+                if result.missedFrames > 0 {
+                    ZeroKitSignposts.emitDropped(
+                        reason: "vsync_missed",
+                        submissionID: timingSlot.generation,
+                        missedFrames: result.missedFrames,
+                        intervalMs: result.intervalMs,
+                        vsyncMs: expectedVsyncMs
+                    )
+                }
+            }
         } else {
             timingRing.resetPresentedBaseline()
         }
@@ -674,6 +719,7 @@ public final class Compositor {
             defer { self.endInFlightSubmission() }
             if cb.status == .error {
                 let err = cb.error
+                ZeroKitSignposts.emitGPUError(submissionID: timingSlot.generation)
                 os_log(.error, "ZeroKit Compositor command buffer #%llu failed: %{public}@", timingSlot.generation, String(describing: err))
                 self.metricsLock.lock()
                 if self._lastMetrics.submissionID == timingSlot.generation {
@@ -685,6 +731,7 @@ public final class Compositor {
                 self.onFrameCompleted?(timingSlot.generation, nil)
             } else if cb.status == .completed && cb.gpuEndTime > cb.gpuStartTime {
                 let gpuMs = (cb.gpuEndTime - cb.gpuStartTime) * 1000.0
+                ZeroKitSignposts.emitGPUCompleted(submissionID: timingSlot.generation, gpuMs: gpuMs)
                 self.metricsLock.lock()
                 if timingSlot.generation >= self._lastMetrics.lastCompletedGpuSubmissionID {
                     self._lastMetrics.lastCompletedGpuMs = gpuMs
@@ -747,6 +794,7 @@ public final class Compositor {
             )
         }
         handedOffInFlightToCompletion = true
+        signpostSubmitted = true
         ringSlot = (ringSlot + 1) % 3
 
         let cpuMs = (CACurrentMediaTime() - t0) * 1000.0
@@ -785,6 +833,13 @@ public final class Compositor {
         )
         _lastMetrics = m
         metricsLock.unlock()
+        if frameAtlasUploads > 0 {
+            ZeroKitSignposts.emitTextAtlasUpload(
+                glyphCount: frameAtlasUploads,
+                cachedTotal: m.cachedGlyphs,
+                resets: m.atlasResets
+            )
+        }
         timingRing.finishSubmission(slot: timingSlot, cpuMs: cpuMs, drawableWaitMs: drawableWaitMs)
         return m
     }

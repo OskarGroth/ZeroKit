@@ -2007,6 +2007,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         if pendingDrawableDrainSkip {
             pendingDrawableDrainSkip = false
             if enablesDrawableDrainSkip && metalLayer.maximumDrawableCount <= 2 {
+                let vsyncMs = (link.targetTimestamp > link.timestamp)
+                    ? (link.targetTimestamp - link.timestamp) * 1000.0
+                    : 8.333
+                ZeroKitSignposts.emitDropped(
+                    reason: "drain_skip",
+                    missedFrames: 1,
+                    vsyncMs: vsyncMs
+                )
                 return
             }
         }
@@ -2086,6 +2094,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let effectiveSyncPresent = presentsWithTransaction || metalLayer.presentsWithTransaction
         let now = CACurrentMediaTime()
         let tBuild0 = CACurrentMediaTime()
+        let buildSignpost = ZeroKitSignposts.beginFrameBuild()
         _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame(now: now)
 
@@ -2154,6 +2163,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         var scene = renderContext.finishScene()
         renderContext.releaseFrameResources()
+        ZeroKitSignposts.endFrameBuild(
+            buildSignpost,
+            uiInstances: scene.totalUIInstances,
+            cards: scene.totalCards,
+            glyphQuads: scene.totalGlyphQuads
+        )
         lastSceneBuildMs = (CACurrentMediaTime() - tBuild0) * 1000.0
         syncBehindWindowBackdropCard(for: ctrl)
         let deferHide = syncLiveOverlayHostsIfNeeded(for: ctrl, scene: scene, synchronousTransaction: effectiveSyncPresent)
@@ -2161,11 +2176,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         overlayHideGen &+= 1
         let hideGen = overlayHideGen
         let tDrawable0 = CACurrentMediaTime()
+        let acquireSignpost = ZeroKitSignposts.beginDrawableAcquire()
         guard let drawable = metalLayer.nextDrawable() else {
+            ZeroKitSignposts.endDrawableAcquire(acquireSignpost, acquired: false)
+            ZeroKitSignposts.emitDropped(reason: "drawable_unavailable")
             scene.releaseGeometryStorage()
             isDirty = true
             return false
         }
+        ZeroKitSignposts.endDrawableAcquire(acquireSignpost, acquired: true)
         let drawableWaitMs = (CACurrentMediaTime() - tDrawable0) * 1000.0
         if deferHide.hideScene || deferHide.hideMirror {
             drawable.addPresentedHandler { [weak self] _ in

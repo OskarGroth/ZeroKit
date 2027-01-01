@@ -4225,14 +4225,21 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let p0 = edgeRing.reserveSubmissionSlot()
         let p1 = edgeRing.reserveSubmissionSlot()
         edgeRing.recordPresented(slot: p0, time: 200.000, expectedVsyncMs: vsync60)
+        // Public recordPresented overloads must preserve their Void return-type callback signature
+        let _: (CFTimeInterval, Double) -> Void = edgeRing.recordPresented(time:expectedVsyncMs:)
+        let _: ((index: Int, generation: UInt64)?, CFTimeInterval, Double) -> Void = edgeRing.recordPresented(slot:time:expectedVsyncMs:)
+
         // NaN, +Inf, negative, and out-of-order timestamps must be ignored without corrupting baseline
-        edgeRing.recordPresented(slot: p1, time: .nan, expectedVsyncMs: vsync60)
-        edgeRing.recordPresented(slot: p1, time: .infinity, expectedVsyncMs: vsync60)
-        edgeRing.recordPresented(slot: p1, time: 199.900, expectedVsyncMs: vsync60)
+        XCTAssertFalse(edgeRing.recordPresentedWithResult(slot: p1, time: .nan, expectedVsyncMs: vsync60).recorded)
+        XCTAssertFalse(edgeRing.recordPresentedWithResult(slot: p1, time: .infinity, expectedVsyncMs: vsync60).recorded)
+        XCTAssertFalse(edgeRing.recordPresentedWithResult(slot: p1, time: 199.900, expectedVsyncMs: vsync60).recorded)
         XCTAssertEqual(edgeRing.summary().droppedFrames, 0, "Invalid or out-of-order timestamps must not add drops or move baseline backwards")
 
         // Exact 1.5x VSync boundary (25.0 ms at 60 Hz) counts 1 missed interval, and invalid vsyncMs=0 falls back to 8.333ms (never 1ms!)
-        edgeRing.recordPresented(slot: p1, time: 200.025, expectedVsyncMs: vsync60)
+        let boundary = edgeRing.recordPresentedWithResult(slot: p1, time: 200.025, expectedVsyncMs: vsync60)
+        XCTAssertTrue(boundary.recorded)
+        XCTAssertEqual(boundary.missedFrames, 1)
+        XCTAssertEqual(boundary.intervalMs, 25.0, accuracy: 0.01)
         XCTAssertEqual(edgeRing.summary().droppedFrames, 1, "Exact 1.5x VSync interval (25ms at 60Hz) must count 1 missed interval")
 
         // Active 6.0-second stall (>5s!) must still be counted, capped safely without trapping
@@ -4249,10 +4256,24 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(resetSum.p50PresentedMs, 0)
 
         let fresh0 = edgeRing.reserveSubmissionSlot()
-        edgeRing.recordPresented(slot: fresh0, time: 300.000, expectedVsyncMs: vsync60)
+        XCTAssertTrue(edgeRing.recordPresentedWithResult(slot: fresh0, time: 300.000, expectedVsyncMs: vsync60).recorded)
         // Late stale callback from pre-reset slot must NOT corrupt baseline or add phantom drops!
-        edgeRing.recordPresented(slot: staleSlot, time: 301.000, expectedVsyncMs: vsync60)
+        XCTAssertFalse(edgeRing.recordPresentedWithResult(slot: staleSlot, time: 301.000, expectedVsyncMs: vsync60).recorded)
         XCTAssertEqual(edgeRing.summary().droppedFrames, 0, "Stale presentation callback after reset() must be ignored")
+
+        // Exercise signpost API paths safely (nil-safe when tracing is disabled)
+        XCTAssertEqual(ZeroKitSignposts.subsystem, "dev.zerokit.render")
+        XCTAssertEqual(ZeroKitSignposts.category, "FramePipeline")
+        ZeroKitSignposts.endFrameBuild(ZeroKitSignposts.beginFrameBuild(), uiInstances: 1, cards: 0, glyphQuads: 2)
+        ZeroKitSignposts.endDrawableAcquire(ZeroKitSignposts.beginDrawableAcquire(), acquired: true)
+        ZeroKitSignposts.endEncode(ZeroKitSignposts.beginEncode(), submissionID: 1, drawCalls: 1, submitted: true, syncPresent: false)
+        ZeroKitSignposts.endTextureUploadBatch(ZeroKitSignposts.beginTextureUploadBatch(count: 1, bytes: 64), submitted: true)
+        ZeroKitSignposts.emitGPUCompleted(submissionID: 1, gpuMs: 0.5)
+        ZeroKitSignposts.emitGPUError(submissionID: 1)
+        ZeroKitSignposts.emitPresented(submissionID: 1, intervalMs: 8.333)
+        ZeroKitSignposts.emitDropped(reason: "vsync_missed", submissionID: 1, missedFrames: 1, intervalMs: 25.0, vsyncMs: 16.667)
+        ZeroKitSignposts.emitTextAtlasUpload(glyphCount: 3, cachedTotal: 10, resets: 0)
+        ZeroKitSignposts.emitIdleReclaim(purgeCount: 1)
     }
 
     @MainActor

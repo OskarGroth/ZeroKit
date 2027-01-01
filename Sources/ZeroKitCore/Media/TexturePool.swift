@@ -538,6 +538,15 @@ public final class TexturePool: @unchecked Sendable {
             for job in failedJobs { job.completion(nil) }
             for old in evictedOverflow { old.completion(nil) }
 
+            let uploadSignpost = ZeroKitSignposts.beginTextureUploadBatch(
+                count: admitted.count,
+                bytes: admittedActiveBytes
+            )
+            var uploadSubmitted = false
+            defer {
+                ZeroKitSignposts.endTextureUploadBatch(uploadSignpost, submitted: uploadSubmitted)
+            }
+
             guard let cmdBuf = queue.makeCommandBuffer(),
                   let blit = cmdBuf.makeBlitCommandEncoder() else {
                 lock.lock()
@@ -657,6 +666,7 @@ public final class TexturePool: @unchecked Sendable {
             _submittedCommandBufferCount += 1
             cmdBuf.commit()
             lock.unlock()
+            uploadSubmitted = true
             return .submitted
         }
     }

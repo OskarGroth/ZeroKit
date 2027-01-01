@@ -959,6 +959,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
         let now = CACurrentMediaTime()
         let time = Float(now - startTime)
+        let buildSignpost = ZeroKitSignposts.beginFrameBuild()
         _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame()
         let isRTL = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
@@ -1016,13 +1017,23 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         )
         var scene = renderContext.finishScene()
         renderContext.releaseFrameResources()
+        ZeroKitSignposts.endFrameBuild(
+            buildSignpost,
+            uiInstances: scene.totalUIInstances,
+            cards: scene.totalCards,
+            glyphQuads: scene.totalGlyphQuads
+        )
 
         let tWait0 = CACurrentMediaTime()
+        let acquireSignpost = ZeroKitSignposts.beginDrawableAcquire()
         guard let drawable = metalLayer.nextDrawable() else {
+            ZeroKitSignposts.endDrawableAcquire(acquireSignpost, acquired: false)
+            ZeroKitSignposts.emitDropped(reason: "drawable_unavailable")
             scene.releaseGeometryStorage()
             isDirty = true
             return false
         }
+        ZeroKitSignposts.endDrawableAcquire(acquireSignpost, acquired: true)
         let waitMs = (CACurrentMediaTime() - tWait0) * 1000.0
         let expectedVsyncMs = 1000.0 / Double(max(60, window?.screen.maximumFramesPerSecond ?? 120))
         let metrics = compositor.encode(
