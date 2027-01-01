@@ -331,15 +331,15 @@ public struct ShaderLibraryOverride: Sendable {
     /// Optional explicit card shader ABI version override:
     /// - `nil` (default): automatically detected from compiled Metal pipeline reflection (works for built-in,
     ///   extended built-in shaders, and genuine legacy v1 overrides without fragile source heuristics).
-    /// - `1`: legacy single-texture 176-byte `CardInstanceGPU` (`rgba` at 0, `videoY` at 1, `videoCbCr` at 2).
-    /// - `2`: 8-slot multi-texture 192-byte `CardInstanceGPU` (`rgba[0..7]` at 0..7, `videoY` at 8, `videoCbCr` at 9).
+    /// - `1`: legacy single-texture 176-byte `TexturedQuadInstanceGPU` (`rgba` at 0, `videoY` at 1, `videoCbCr` at 2).
+    /// - `2`: 8-slot multi-texture 192-byte `TexturedQuadInstanceGPU` (`rgba[0..7]` at 0..7, `videoY` at 8, `videoCbCr` at 9).
     public let cardShaderInterfaceVersion: Int?
 
     public init(
         source: String,
         sourceHash: UInt64? = nil,
-        cardVertexFunction: String = "cardSurfaceVertex",
-        cardFragmentFunction: String = "cardSurfaceFragment",
+        cardVertexFunction: String = "texturedQuadVertex",
+        cardFragmentFunction: String = "texturedQuadFragment",
         cardShaderInterfaceVersion: Int? = nil,
         precompiledDataProvider: @escaping @Sendable (UInt64) -> DispatchData? = { _ in nil }
     ) {
@@ -692,6 +692,7 @@ public final class CompositorSharedResources {
     public let fallbackTexture: MTLTexture
     public let library: MTLLibrary
     public let hasUISolidFragment: Bool
+    public let hasUILiquidGlassFragment: Bool
     private let cardVertexFunctionName: String
     private let cardFragmentFunctionName: String
     internal let cardShaderInterfaceVersion: Int
@@ -880,9 +881,6 @@ public final class CompositorSharedResources {
     public func backdropPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
         pixelFormat == .bgra8Unorm ? backdropPipeline : cachedFormatPipeline(key: "backdrop", vertex: "fullscreenVertex", fragment: "livingBackdropFragment", blending: false, pixelFormat: pixelFormat)
     }
-    public func auroraPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
-        pixelFormat == .bgra8Unorm ? auroraPipeline : cachedFormatPipeline(key: "aurora", vertex: "fullscreenVertex", fragment: "auroraBackgroundFragment", blending: false, pixelFormat: pixelFormat)
-    }
     public func blitPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
         pixelFormat == .bgra8Unorm ? blitPipeline : cachedFormatPipeline(key: "blit", vertex: "fullscreenVertex", fragment: "blitFragment", blending: false, pixelFormat: pixelFormat)
     }
@@ -892,8 +890,8 @@ public final class CompositorSharedResources {
     public func cutoutPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
         pixelFormat == .bgra8Unorm ? cutoutPipeline : cachedFormatPipeline(key: "cutout", vertex: "fullscreenVertex", fragment: "liveCutoutFragment", blending: false, eraseBlend: true, pixelFormat: pixelFormat)
     }
-    public func cardPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
-        pixelFormat == .bgra8Unorm ? cardPipeline : cachedFormatPipeline(key: "card", vertex: cardVertexFunctionName, fragment: cardFragmentFunctionName, blending: true, pixelFormat: pixelFormat)
+    public func texturedQuadPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
+        pixelFormat == .bgra8Unorm ? texturedQuadPipeline : cachedFormatPipeline(key: "card", vertex: cardVertexFunctionName, fragment: cardFragmentFunctionName, blending: true, pixelFormat: pixelFormat)
     }
     public func uiPipeline(for pixelFormat: MTLPixelFormat, vibrancy: GlyphVibrancy = .none) -> MTLRenderPipelineState? {
         if pixelFormat == .bgra8Unorm {
@@ -904,6 +902,9 @@ public final class CompositorSharedResources {
             }
         }
         return cachedFormatPipeline(key: "ui-\(vibrancy.rawValue)", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true, vibrantBlend: vibrancy, pixelFormat: pixelFormat)
+    }
+    public func uiLiquidGlassPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
+        cachedFormatPipeline(key: "uiLiquidGlass", vertex: "uiSurfaceVertex", fragment: "uiLiquidGlassFragment", blending: true, pixelFormat: pixelFormat)
     }
     public func uiSolidPipeline(for pixelFormat: MTLPixelFormat, vibrancy: GlyphVibrancy = .none) -> MTLRenderPipelineState? {
         if pixelFormat == .bgra8Unorm {
@@ -985,9 +986,6 @@ public final class CompositorSharedResources {
     public var backdropPipeline: MTLRenderPipelineState? {
         cachedFormatPipeline(key: "backdrop", vertex: "fullscreenVertex", fragment: "livingBackdropFragment", blending: false)
     }
-    public var auroraPipeline: MTLRenderPipelineState? {
-        cachedFormatPipeline(key: "aurora", vertex: "fullscreenVertex", fragment: "auroraBackgroundFragment", blending: false)
-    }
     public var appleBlurCopyPipeline: MTLRenderPipelineState? {
         cachedFormatPipeline(key: "appleBlurCopy", vertex: "fullscreenVertex", fragment: "appleBlurCopyFragment", blending: false, pixelFormat: .rgba16Float)
     }
@@ -1008,7 +1006,7 @@ public final class CompositorSharedResources {
     public var cutoutPipeline: MTLRenderPipelineState? {
         cachedFormatPipeline(key: "cutout", vertex: "fullscreenVertex", fragment: "liveCutoutFragment", blending: false, eraseBlend: true)
     }
-    public var cardPipeline: MTLRenderPipelineState? {
+    public var texturedQuadPipeline: MTLRenderPipelineState? {
         cachedFormatPipeline(key: "card", vertex: cardVertexFunctionName, fragment: cardFragmentFunctionName, blending: true)
     }
     public var uiPipeline: MTLRenderPipelineState? {
@@ -1065,8 +1063,8 @@ public final class CompositorSharedResources {
         defer { lock.unlock() }
         let activeOverride = shaderOverride ?? defaultShaderOverride
         let srcHash = activeOverride?.sourceHash ?? Self.shaderSourceFNV64()
-        let cardVF = activeOverride?.cardVertexFunction ?? "cardSurfaceVertex"
-        let cardFF = activeOverride?.cardFragmentFunction ?? "cardSurfaceFragment"
+        let cardVF = activeOverride?.cardVertexFunction ?? "texturedQuadVertex"
+        let cardFF = activeOverride?.cardFragmentFunction ?? "texturedQuadFragment"
         // Validate explicit ABI range up front before cache lookup.
         if let explicitABI = activeOverride?.cardShaderInterfaceVersion, explicitABI != 1 && explicitABI != 2 {
             throw CompositorError.failedToCompileShaders("Unsupported cardShaderInterfaceVersion \(explicitABI) (expected 1 or 2)")
@@ -1132,12 +1130,12 @@ public final class CompositorSharedResources {
     ) throws {
         self.device = device
         if let explicitABI = shaderOverride?.cardShaderInterfaceVersion {
-            guard explicitABI == 1 || explicitABI == 2 else {
-                throw CompositorError.failedToCompileShaders("Unsupported cardShaderInterfaceVersion \(explicitABI) (expected 1 or 2)")
+            guard explicitABI == 2 else {
+                throw CompositorError.failedToCompileShaders("Unsupported cardShaderInterfaceVersion \(explicitABI) (expected 2)")
             }
         }
-        self.cardVertexFunctionName = shaderOverride?.cardVertexFunction ?? "cardSurfaceVertex"
-        self.cardFragmentFunctionName = shaderOverride?.cardFragmentFunction ?? "cardSurfaceFragment"
+        self.cardVertexFunctionName = shaderOverride?.cardVertexFunction ?? "texturedQuadVertex"
+        self.cardFragmentFunctionName = shaderOverride?.cardFragmentFunction ?? "texturedQuadFragment"
         guard let queue = device.makeCommandQueue() else {
             throw CompositorError.failedToCreateCommandQueue
         }
@@ -1183,7 +1181,7 @@ public final class CompositorSharedResources {
         // Fail fast with a clean typed error instead of crashing mid-frame if a custom shader override omits required entrypoints.
         // Note: `uiSolidFragment` is intentionally OPTIONAL so third-party v0.3.0 shader overrides remain 100% compatible.
         let requiredFunctions = [
-            "fullscreenVertex", "livingBackdropFragment", "auroraBackgroundFragment",
+            "fullscreenVertex", "livingBackdropFragment",
             "appleBlurCopyFragment", "appleBlurDownsampleFragment", "blitFragment",
             "scrollEdgePocketFragment", "liveCutoutFragment",
             self.cardVertexFunctionName, self.cardFragmentFunctionName,
@@ -1208,6 +1206,7 @@ public final class CompositorSharedResources {
             self.cardShaderInterfaceVersion = 2
         }
         self.hasUISolidFragment = (library.makeFunction(name: "uiSolidFragment") != nil)
+        self.hasUILiquidGlassFragment = (library.makeFunction(name: "uiLiquidGlassFragment") != nil)
         self.precompiledMetallibLoaded = usedPrecompiled
         if shaderOverride == nil && usedPrecompiled {
             Self.cachePrecompiledCoreLibrary(library, for: device)
@@ -1405,12 +1404,10 @@ public final class CompositorSharedResources {
         // Authoritative fail-closed ABI inspection from compiled Metal reflection:
         // Fragment encoder contract:
         //   - ONLY read-only float texture2d bindings (no unbound fragment buffers/samplers/etc.).
-        //   - v2: exact `array<texture2d<float>, 8> [[texture(0)]]` + optional scalar `texture2d<float>` videoY(8) / videoCbCr(9).
-        //   - v1: exact scalar `texture2d<float> [[texture(0)]]` + optional scalar `texture2d<float>` videoY(1) / videoCbCr(2).
+        //   - Exact `array<texture2d<float>, 8> [[texture(0)]]` + optional scalar `texture2d<float>` videoY(8) / videoCbCr(9).
         // Vertex encoder contract:
         //   - ONLY read-only buffers at index 0 (instance array) and optional index 1 (`UIFrameUniformsGPU`).
-        //   - buffer(0) stride & struct member layout must match CardInstanceGPU (192B, 11x float4 + uint4) for v2
-        //     or CardInstanceGPUv1 (176B, 11x float4) for v1.
+        //   - buffer(0) stride & struct member layout must match TexturedQuadInstanceGPU (192B, 11x float4 + uint4).
         var texBindings: [MTLTextureBinding] = []
         for binding in refl.fragmentBindings {
             guard let tb = binding as? MTLTextureBinding else {
@@ -1429,37 +1426,21 @@ public final class CompositorSharedResources {
             throw CompositorError.failedToCompileShaders("Card fragment shader '\(fragmentName)' missing required texture(0) binding")
         }
         let tex0ArrayLen = tex0.arrayLength
-        let detectedFragABI: Int
-        if tex0ArrayLen == 8 {
-            detectedFragABI = 2
-            for tb in texBindings where tb.index != 0 {
-                guard tb.index == 8 || tb.index == 9 else {
-                    throw CompositorError.failedToCompileShaders(
-                        "Card shader '\(fragmentName)' has unsupported v2 texture(\(tb.index)) binding (v2 binds rgbaTextures[0..7] at 0 and videoY/videoCbCr at 8/9)"
-                    )
-                }
-                guard tb.arrayLength == 1 else {
-                    throw CompositorError.failedToCompileShaders(
-                        "Card shader '\(fragmentName)' video texture(\(tb.index)) must be scalar (got arrayLength \(tb.arrayLength))"
-                    )
-                }
+        guard tex0ArrayLen == 8 else {
+            throw CompositorError.failedToCompileShaders("Unsupported card texture(0) array length \(tex0ArrayLen) in '\(fragmentName)' (expected exactly 8)")
+        }
+        let detectedFragABI = 2
+        for tb in texBindings where tb.index != 0 {
+            guard tb.index == 8 || tb.index == 9 else {
+                throw CompositorError.failedToCompileShaders(
+                    "Card shader '\(fragmentName)' has unsupported v2 texture(\(tb.index)) binding (v2 binds rgbaTextures[0..7] at 0 and videoY/videoCbCr at 8/9)"
+                )
             }
-        } else if tex0ArrayLen == 1 {
-            detectedFragABI = 1
-            for tb in texBindings where tb.index != 0 {
-                guard tb.index == 1 || tb.index == 2 else {
-                    throw CompositorError.failedToCompileShaders(
-                        "Legacy v1 card shader '\(fragmentName)' has unsupported texture(\(tb.index)) binding (v1 binds rgba at 0 and videoY/videoCbCr at 1/2)"
-                    )
-                }
-                guard tb.arrayLength == 1 else {
-                    throw CompositorError.failedToCompileShaders(
-                        "Legacy v1 card shader '\(fragmentName)' video texture(\(tb.index)) must be scalar (got arrayLength \(tb.arrayLength))"
-                    )
-                }
+            guard tb.arrayLength == 1 else {
+                throw CompositorError.failedToCompileShaders(
+                    "Card shader '\(fragmentName)' video texture(\(tb.index)) must be scalar (got arrayLength \(tb.arrayLength))"
+                )
             }
-        } else {
-            throw CompositorError.failedToCompileShaders("Unsupported card texture(0) array length \(tex0ArrayLen) in '\(fragmentName)' (expected exactly 1 or 8)")
         }
 
         var vBuf0: MTLBufferBinding? = nil
@@ -1515,23 +1496,21 @@ public final class CompositorSharedResources {
             throw CompositorError.failedToCompileShaders("Card vertex shader '\(vertexName)' missing required instance buffer(0) binding")
         }
         let elemSize = vBuf0.bufferPointerType?.dataSize ?? vBuf0.bufferDataSize
-        let expectedStride = (detectedFragABI == 2)
-            ? MemoryLayout<CardInstanceGPU>.stride
-            : (MemoryLayout<CardInstanceGPU>.stride - MemoryLayout<SIMD4<UInt32>>.stride)
+        let expectedStride = MemoryLayout<TexturedQuadInstanceGPU>.stride
         guard elemSize == expectedStride else {
             throw CompositorError.failedToCompileShaders(
-                "Card shader ABI mismatch between '\(vertexName)' (buffer(0) stride \(elemSize)B) and '\(fragmentName)' (v\(detectedFragABI) expects \(expectedStride)B)"
+                "Card shader ABI mismatch between '\(vertexName)' (buffer(0) stride \(elemSize)B) and '\(fragmentName)' (v2 expects \(expectedStride)B)"
             )
         }
         guard let elemStruct = vBuf0.bufferPointerType?.elementStructType() else {
             throw CompositorError.failedToCompileShaders(
-                "Card vertex shader '\(vertexName)' buffer(0) missing reflected struct layout for CardInstance"
+                "Card vertex shader '\(vertexName)' buffer(0) missing reflected struct layout for TexturedQuadInstance"
             )
         }
-        let expectedMembers = (detectedFragABI == 2) ? 12 : 11
+        let expectedMembers = 12
         guard elemStruct.members.count == expectedMembers else {
             throw CompositorError.failedToCompileShaders(
-                "Card vertex shader '\(vertexName)' buffer(0) struct has \(elemStruct.members.count) members (v\(detectedFragABI) expects \(expectedMembers))"
+                "Card vertex shader '\(vertexName)' buffer(0) struct has \(elemStruct.members.count) members (v2 expects \(expectedMembers))"
             )
         }
         for idx in 0..<11 {
@@ -1542,13 +1521,11 @@ public final class CompositorSharedResources {
                 )
             }
         }
-        if detectedFragABI == 2 {
-            let m11 = elemStruct.members[11]
-            guard m11.offset == 176 && m11.dataType == .uint4 else {
-                throw CompositorError.failedToCompileShaders(
-                    "Card vertex shader '\(vertexName)' buffer(0) member 11 ('\(m11.name)') must be uint4 at offset 176 for v2 ABI"
-                )
-            }
+        let m11 = elemStruct.members[11]
+        guard m11.offset == 176 && m11.dataType == .uint4 else {
+            throw CompositorError.failedToCompileShaders(
+                "Card vertex shader '\(vertexName)' buffer(0) member 11 ('\(m11.name)') must be uint4 at offset 176 for v2 ABI"
+            )
         }
         if let explicit = explicitVersion, explicit != detectedFragABI {
             throw CompositorError.failedToCompileShaders(
@@ -1565,8 +1542,8 @@ public final class CompositorSharedResources {
     private static func psoArchiveURL(
         for device: MTLDevice,
         sourceHash: UInt64,
-        cardVertex: String = "cardSurfaceVertex",
-        cardFragment: String = "cardSurfaceFragment"
+        cardVertex: String = "texturedQuadVertex",
+        cardFragment: String = "texturedQuadFragment"
     ) -> URL? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
             return nil

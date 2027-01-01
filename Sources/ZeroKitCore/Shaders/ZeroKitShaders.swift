@@ -39,16 +39,6 @@ struct BlurUniforms {
     float4 opaqueBgRGB;
 };
 
-struct AuroraUniforms {
-    float2 resolution;
-    float4 baseColor;
-    float4 tintColor;           // primary ambient glow rgb + peak alpha in w
-    float4 secondaryTintColor;  // secondary off-center glow rgb + peak alpha in w
-    float leadingInsetPx;
-    float backingScale;
-    float isLightMode;
-    float intensity;
-};
 
 struct BlitUniforms {
     float2 uvScale;
@@ -142,7 +132,7 @@ struct BackdropUniforms {
     float4 accentB;
 };
 
-struct CardInstance {
+struct TexturedQuadInstance {
     float4 rect;                // x, y, w, h in px (top-left origin, un-tilted)
     float4 clipRect;            // x, y, w, h in px (w <= 0 disables)
     float4 uvRect;              // u0, v0, u1, v1 (aspect-fill crop)
@@ -157,7 +147,7 @@ struct CardInstance {
     uint4 texMeta;              // x: rgbaTextureSlot (0..7)
 };
 
-struct CardVertexOut {
+struct TexturedQuadVertexOut {
     float4 position [[position]];
     float2 localPx;
     float2 cardHalfPx;
@@ -221,8 +211,6 @@ struct GlyphInstance {
     float4 clipRect;            // x, y, w, h in px (w <= 0 disables)
     float4 flags;               // x = isColorGlyph, y = isR8Mono, z = vibrancyMode (0=alpha, 1=plusLighter, 2=plusDarker)
     float4 xform;               // pivotPx.xy, sinA, cosA
-    float4 cardTransform0;      // cardCenterPx.xy, tiltXRad, tiltYRad (when cardTransform1.x > 0.01)
-    float4 cardTransform1;      // hoverScale, focalPx, unused, unused
 };
 
 struct GlyphVertexOut {
@@ -476,38 +464,6 @@ inline float3 appleVibrantRimColor(float3 dst, float upperClamp = 1.0, float gai
     return clamp(m, float3(-0.75), float3(upperClamp));
 }
 
-struct LiquidFieldUniforms {
-    float4 meta;                // x: count (0..10), y: smoothKPt, z: frost (0..1), w: rippleCount (0..3)
-    float4 shapes[10];          // cx, cy, halfW, halfH (pt)
-    float4 radii[10];           // radiusPt, sinA, cosA, jiggleScale
-    float4 ripples[3];          // xy: centerPt, z: age, w: amplitude
-    float4 style;               // x: lightMode, y: time, z: chromaStrength, w: shadowStrength
-};
-
-inline float evalLiquidFieldSDF(float2 pPt, constant LiquidFieldUniforms& lf, thread float& outMeniscus) {
-    int count = min(10, int(lf.meta.x + 0.5));
-    float k = max(lf.meta.y, 1.0);
-    float d = 1e6;
-    float men = 0.0;
-    for (int i = 0; i < count; ++i) {
-        float4 sh = lf.shapes[i];
-        float4 rd = lf.radii[i];
-        float2 q = pPt - sh.xy;
-        if (abs(rd.y) > 1e-4) {
-            q = float2(q.x * rd.z + q.y * rd.y, -q.x * rd.y + q.y * rd.z);
-        }
-        float di = appleSupercircleSDF(q, max(sh.zw, float2(1.0)), rd.x).x;
-        if (i == 0) {
-            d = di;
-        } else {
-            float h = clamp(0.5 + 0.5 * (di - d) / k, 0.0, 1.0);
-            men = max(men, 4.0 * h * (1.0 - h));
-            d = mix(di, d, h) - k * h * (1.0 - h);
-        }
-    }
-    outMeniscus = men;
-    return d;
-}
 """#
 
     public static let sharedCorePasses: String = #"""
@@ -528,49 +484,6 @@ vertex FullscreenOut fullscreenVertex(uint vid [[vertex_id]]) {
     return out;
 }
 
-// Dual-tone C2-quintic stretched radial GPU Aurora backdrop with PCG32 + TPDF micro-dither.
-fragment float4 auroraBackgroundFragment(
-    FullscreenOut in [[stage_in]],
-    constant AuroraUniforms &u [[buffer(0)]]
-) {
-    float2 px = in.uv * u.resolution;
-    float availW = max(1.0, u.resolution.x - u.leadingInsetPx);
-    float centerX = u.leadingInsetPx + availW * 0.5;
-    float centerY = u.resolution.y * 0.06;
-    float radiusX = max(1.0, availW * 0.5 * 2.9);
-    float radiusY = max(1.0, availW * 0.5);
-    float2 d = float2((px.x - centerX) / radiusX, (px.y - centerY) / radiusY);
-    float r = saturate(length(d));
-    float inv = 1.0 - r;
-    float glow = inv * inv * inv * (1.0 + 3.0 * r + 6.0 * r * r) * saturate(u.intensity);
-
-    float2 d2 = float2((px.x - (centerX + availW * 0.24)) / (radiusX * 0.76), (px.y - u.resolution.y * 0.12) / (radiusY * 0.85));
-    float r2 = saturate(length(d2));
-    float inv2 = 1.0 - r2;
-    float glow2 = inv2 * inv2 * inv2 * (1.0 + 3.0 * r2 + 6.0 * r2 * r2) * saturate(u.intensity);
-
-    float3 primaryTint = u.tintColor.rgb;
-    float primaryStrength = u.tintColor.a;
-    float3 secondaryTint = u.secondaryTintColor.rgb;
-    float secondaryStrength = u.secondaryTintColor.a;
-    float3 base = u.baseColor.rgb;
-    float3 rgb;
-    if (u.isLightMode > 0.5) {
-        float w1 = saturate(glow * primaryStrength * 0.42);
-        float w2 = saturate(glow2 * secondaryStrength * 0.36);
-        float wTotal = saturate(w1 + w2);
-        float3 blendedTint = (wTotal > 0.0001) ? ((primaryTint * w1 + secondaryTint * w2) / (w1 + w2)) : primaryTint;
-        rgb = mix(base, mix(base, blendedTint, 0.42) + float3(0.012), wTotal);
-    } else {
-        float3 wash = primaryTint * (glow * primaryStrength) + secondaryTint * (glow2 * secondaryStrength);
-        rgb = base + wash;
-    }
-
-    float2 grainAndDither = atmosphericGrainAndTPDF(px, u.backingScale);
-    float grainAmt = grainAndDither.x * (u.isLightMode > 0.5 ? 0.28 : 0.48);
-    rgb = saturate(rgb * (1.0 - grainAmt) + float3(grainAmt) + tpdfDither3(px));
-    return float4(rgb, 1.0);
-}
 
 // 4-tap bilinear 4x4 box-average downsample from full-res sceneTex into 0.25x mip 0 (u.offset > 0),
 // or 1-tap crisp full-resolution external-backdrop copy into canvas-aligned sceneTex (u.offset <= 0).
@@ -1490,53 +1403,27 @@ fragment float4 livingBackdropFragment(
 }
 
 // ============================================================================
-// Pass 1/2: Homogeneous Perspective-Correct 3D Card & Media Renderer
+// Pass 1/2: Lean Textured Rounded-Rect Quad, Biplanar YCbCr Video & 1:1 Sprite Renderer
 // ============================================================================
 
-vertex CardVertexOut cardSurfaceVertex(
+vertex TexturedQuadVertexOut texturedQuadVertex(
     uint vid [[vertex_id]],
     uint iid [[instance_id]],
-    const device CardInstance* instances [[buffer(0)]],
+    const device TexturedQuadInstance* instances [[buffer(0)]],
     constant UIFrameUniforms& frame [[buffer(1)]]
 ) {
-    float2 resolution = frame.resolution;
-    CardInstance inst = instances[iid];
+    float2 resolution = max(frame.resolution, float2(1.0));
+    TexturedQuadInstance inst = instances[iid];
 
     float2 corners[6] = {
         float2(-1.0, -1.0), float2( 1.0, -1.0), float2(-1.0,  1.0),
         float2( 1.0, -1.0), float2( 1.0,  1.0), float2(-1.0,  1.0)
     };
     float2 c = corners[vid];
-
-    float scale = inst.params1.z > 0.01 ? inst.params1.z : 1.0;
-    float backingScale = max(1.0, inst.params3.w);
-    float hoverAmt = inst.params0.z;
-    // 4.4*sigma + ambient Y offset guarantees zero horizontal or vertical clipping seam at any hover elevation
-    float ambientSigmaPt = mix(12.0, 26.0, hoverAmt);
-    float ambientOffsetYPt = mix(6.0, 18.0, hoverAmt);
-    float shadowMargin = (inst.params1.w > 0.01 ? (ambientSigmaPt * 4.4 + ambientOffsetYPt) : 2.0) * backingScale;
-
-    float2 halfSize = inst.rect.zw * 0.5 * scale;
-    float2 expandedHalf = halfSize + float2(shadowMargin);
-    float2 local = c * expandedHalf;
-
-    // 3D perspective hover tilt (Apple TV / Showcase parallax)
-    float maxTilt = inst.params4.w;
-    float tiltX = -inst.params1.y * maxTilt * hoverAmt;
-    float tiltY =  inst.params1.x * maxTilt * hoverAmt;
-
-    float3 p3 = float3(local.x, local.y, 0.0);
-    float cy = cos(tiltY), sy = sin(tiltY);
-    p3 = float3(p3.x * cy + p3.z * sy, p3.y, -p3.x * sy + p3.z * cy);
-    float cx = cos(tiltX), sx = sin(tiltX);
-    p3 = float3(p3.x, p3.y * cx - p3.z * sx, p3.y * sx + p3.z * cx);
-
-    float focal = max(max(halfSize.x, halfSize.y) * 5.2, 900.0 * backingScale);
-    float clipW = max(focal - p3.z, 200.0) / focal;
-    float2 projected = p3.xy / clipW;
-
-    float2 center = inst.rect.xy + inst.rect.zw * 0.5;
-    float2 localClipPos = center + projected;
+    float2 halfSize = inst.rect.zw * 0.5;
+    float2 local = c * (halfSize + float2(1.5));
+    float2 center = inst.rect.xy + halfSize;
+    float2 localClipPos = center + local;
     float2 pixelPos = localClipPos;
     if (abs(inst.xform.z) > 1e-5 || abs(inst.xform.w - 1.0) > 1e-5) {
         float2 rd = pixelPos - inst.xform.xy;
@@ -1544,16 +1431,15 @@ vertex CardVertexOut cardSurfaceVertex(
                                           rd.x * inst.xform.z + rd.y * inst.xform.w);
     }
 
-    float2 ndc = (pixelPos / max(resolution, float2(1.0))) * 2.0 - 1.0;
+    float2 ndc = (pixelPos / resolution) * 2.0 - 1.0;
     ndc.y = -ndc.y;
 
-    CardVertexOut out;
-    // True homogeneous w = clipW guarantees 100% perspective-correct 1/w interpolation (zero affine bend!)
-    out.position = float4(ndc * clipW, 0.0, clipW);
+    TexturedQuadVertexOut out;
+    out.position = float4(ndc, 0.0, 1.0);
     out.localPx = local;
     out.cardHalfPx = halfSize;
     out.cardUV = (local + halfSize) / max(halfSize * 2.0, float2(1.0));
-    out.screenUV = pixelPos / max(resolution, float2(1.0));
+    out.screenUV = pixelPos / resolution;
     out.pixelPos = pixelPos;
     out.localClipPos = localClipPos;
     out.clipRect = inst.clipRect;
@@ -1565,13 +1451,13 @@ vertex CardVertexOut cardSurfaceVertex(
     out.params2 = inst.params2;
     out.params3 = inst.params3;
     out.params4 = inst.params4;
-    out.styleAux = float2(frame.aux.x, frame.aux.w);
+    out.styleAux = float2(0.0);
     out.texSlot = inst.texMeta.x;
     return out;
 }
 
-fragment float4 cardSurfaceFragment(
-    CardVertexOut in [[stage_in]],
+fragment float4 texturedQuadFragment(
+    TexturedQuadVertexOut in [[stage_in]],
     array<texture2d<float>, 8> rgbaTextures [[texture(0)]],
     texture2d<float> videoYTex [[texture(8)]],
     texture2d<float> videoCbCrTex [[texture(9)]]
@@ -1580,49 +1466,51 @@ fragment float4 cardSurfaceFragment(
         discard_fragment();
     }
     texture2d<float> rgbaTex = rgbaTextures[min(in.texSlot, 7u)];
-
     constexpr sampler s(address::clamp_to_edge, filter::linear, mip_filter::linear);
+    constexpr sampler sNearest(address::clamp_to_edge, filter::nearest, mip_filter::none);
 
-    float scale = in.params1.z > 0.01 ? in.params1.z : 1.0;
-    float radius = in.params0.x * scale;
+    float radius = in.params0.x;
     float borderW = in.params0.y;
-    float hoverAmt = in.params0.z;
     float opacity = in.params0.w;
-    float shadowStrength = in.params1.w;
     float mediaMode = in.params2.x;
-    float mediaFade = in.params2.y;
-    float time = in.params2.w;
-    float captionBlurH = in.params3.x * scale;
-    float scrimStrength = in.params3.y;
-    float shimmerActive = in.params3.z;
-    float backingScale = max(1.0, in.params3.w);
-    float videoFade = in.params4.x;
-    float selRingW = in.params4.y;
+    float nearestFlag = in.params3.z;
+    float hasVideo = in.params4.x;
 
-    // 0a. First-Class Textured Rounded-Rect Quad (`mediaMode > 5.5`):
-    // Continuous Apple G2 squircle clipping, clean straight/premultiplied/opaque alpha, HDR/EDR preservation,
-    // optional nearest-neighbor sampling (`shimmerActive > 0.5`), tint multiply, and crisp hairline border.
-    if (mediaMode > 5.5) {
-        float d = sdRoundedRect(in.localPx, in.cardHalfPx, radius);
-        float aa = max(fwidth(d), 0.75);
-        bool isAxisAlignedZeroRadius = (radius <= 0.25)
-            && (abs(dfdx(in.localPx.y)) < 1e-3)
-            && (abs(dfdy(in.localPx.x)) < 1e-3);
-        float quadMask = isAxisAlignedZeroRadius
-            ? (d <= 0.0005 ? 1.0 : 0.0)
-            : (1.0 - smoothstep(-aa * 0.65, aa * 0.65, d));
-        if (quadMask <= 0.001) {
+    // 1. Transparent 1:1 RGBA Icon Sprite Fast-Path (mediaMode in (3.5, 5.5))
+    if (mediaMode > 3.5 && mediaMode < 5.5) {
+        if (in.cardUV.x < 0.0 || in.cardUV.x > 1.0 || in.cardUV.y < 0.0 || in.cardUV.y > 1.0) {
             discard_fragment();
         }
-
         float2 suv = mix(in.uvRect.xy, in.uvRect.zw, clamp(in.cardUV, 0.0, 1.0));
-        constexpr sampler sNearest(address::clamp_to_edge, filter::nearest, mip_filter::none);
+        float4 tex = zkSanitize4((nearestFlag > 0.5) ? rgbaTex.sample(sNearest, suv) : rgbaTex.sample(s, suv));
+        float a = tex.a * opacity;
+        if (a <= 0.002) discard_fragment();
+        float3 rgb = (tex.a > 0.004) ? saturate(tex.rgb / tex.a) : float3(0.0);
+        return float4(rgb, saturate(a));
+    }
+
+    // 2. First-Class Textured Rounded-Rect Quad (RGBA straight/premultiplied/opaque OR Display P3 YCbCr 420v video)
+    float d = sdRoundedRect(in.localPx, in.cardHalfPx, radius);
+    float aa = max(fwidth(d), 0.75);
+    bool isAxisAlignedZeroRadius = (radius <= 0.25)
+        && (abs(dfdx(in.localPx.y)) < 1e-3)
+        && (abs(dfdy(in.localPx.x)) < 1e-3);
+    float quadMask = isAxisAlignedZeroRadius
+        ? (d <= 0.0005 ? 1.0 : 0.0)
+        : (1.0 - smoothstep(-aa * 0.65, aa * 0.65, d));
+    if (quadMask <= 0.001) discard_fragment();
+
+    float2 suv = mix(in.uvRect.xy, in.uvRect.zw, clamp(in.cardUV, 0.0, 1.0));
+    float3 sampledRGB;
+    float sampledA;
+    if (hasVideo > 0.5) {
+        float yVal = videoYTex.sample(s, suv).r;
+        float2 cbcr = videoCbCrTex.sample(s, suv).rg;
+        sampledRGB = ycbcrToDisplayP3(yVal, cbcr);
+        sampledA = 1.0;
+    } else {
         float alphaMode = in.params2.z; // 0 = straight, 1 = premultiplied, 2 = opaque
-        float3 sampledRGB;
-        float sampledA;
-        if (alphaMode < 0.5 && shimmerActive <= 0.5) {
-            // Alpha-weighted 4-tap bilinear filtering for straight-alpha textures prevents dark/colored edge fringes
-            // caused by interpolating transparent texels' arbitrary RGB values.
+        if (alphaMode < 0.5 && nearestFlag <= 0.5) {
             float2 texDim = max(float2(rgbaTex.get_width(), rgbaTex.get_height()), float2(1.0));
             float2 fCoord = suv * texDim - 0.5;
             float2 f = fract(fCoord);
@@ -1644,7 +1532,7 @@ fragment float4 cardSurfaceFragment(
                              + max(t11.rgb, float3(0.0)) * (w11 * a11);
             sampledRGB = (sampledA > 1e-5) ? (premulSum / sampledA) : float3(0.0);
         } else {
-            float4 tex = zkSanitize4((shimmerActive > 0.5) ? rgbaTex.sample(sNearest, suv) : rgbaTex.sample(s, suv));
+            float4 tex = zkSanitize4((nearestFlag > 0.5) ? rgbaTex.sample(sNearest, suv) : rgbaTex.sample(s, suv));
             if (alphaMode >= 1.5) {
                 sampledRGB = max(tex.rgb, float3(0.0));
                 sampledA = 1.0;
@@ -1656,175 +1544,24 @@ fragment float4 cardSurfaceFragment(
                 sampledA = saturate(tex.a);
             }
         }
-
-        float3 outRGB = sampledRGB * max(in.tintColor.rgb, float3(0.0));
-        float outA = saturate(sampledA * saturate(in.tintColor.a));
-
-        if (borderW > 0.05 && in.borderColor.a > 0.001) {
-            float rim = smoothstep(-borderW - 0.85, -borderW * 0.35, d) * (1.0 - smoothstep(-0.35, 0.5, d));
-            float bA = rim * saturate(in.borderColor.a);
-            float compA = bA + outA * (1.0 - bA);
-            outRGB = (compA > 1e-5)
-                ? (in.borderColor.rgb * bA + outRGB * outA * (1.0 - bA)) / compA
-                : float3(0.0);
-            outA = compA;
-        }
-
-        float finalA = saturate(quadMask * outA * opacity);
-        if (finalA <= 0.001) {
-            discard_fragment();
-        }
-        return float4(outRGB, finalA);
     }
 
-    // 0b. Transparent RGBA Sprite Fast-Path (`mediaMode > 3.5`):
-    // Preserves crisp alpha transparency, supports UV sub-rects / vertical flip via `uvRect`,
-    // and optional nearest-neighbor sampling (`shimmerActive > 0.5`).
-    if (mediaMode > 3.5) {
-        if (in.cardUV.x < 0.0 || in.cardUV.x > 1.0 || in.cardUV.y < 0.0 || in.cardUV.y > 1.0) {
-            discard_fragment();
-        }
-        float2 suv = mix(in.uvRect.xy, in.uvRect.zw, clamp(in.cardUV, 0.0, 1.0));
-        constexpr sampler sNearest(address::clamp_to_edge, filter::nearest, mip_filter::none);
-        float4 tex = zkSanitize4((shimmerActive > 0.5) ? rgbaTex.sample(sNearest, suv) : rgbaTex.sample(s, suv));
-        float a = tex.a * opacity;
-        if (a <= 0.002) {
-            discard_fragment();
-        }
-        // Un-premultiply if loaded via premultiplied RGBA8 so straight-alpha pipeline has ZERO dark edge fringes!
-        float3 rgb = (tex.a > 0.004) ? saturate(tex.rgb / tex.a) : float3(0.0);
-        return float4(rgb, saturate(a));
-    }
-    float dimAmount = in.params4.z;
+    float3 outRGB = sampledRGB * max(in.tintColor.rgb, float3(0.0));
+    float outA = saturate(sampledA * saturate(in.tintColor.a));
 
-    float d = sdRoundedRect(in.localPx, in.cardHalfPx, radius);
-    float aa = max(fwidth(d), 0.75);
-
-    // 1. Dual-layer physical Gaussian drop shadow (tight contact + wide ambient) with 2-tap TPDF dither
-    float4 outColor = float4(0.0);
-    if (shadowStrength > 0.001 && d > -1.0) {
-        float contactY = mix(1.5, 4.0, hoverAmt) * backingScale;
-        float contactSigma = mix(2.5, 6.0, hoverAmt) * backingScale;
-        float contactA = gaussianShadowAlpha(in.localPx - float2(0.0, contactY), in.cardHalfPx, radius, contactSigma) * mix(0.14, 0.24, hoverAmt);
-
-        float ambientY = mix(6.0, 18.0, hoverAmt) * backingScale;
-        float ambientSigma = mix(12.0, 26.0, hoverAmt) * backingScale;
-        float ambientA = gaussianShadowAlpha(in.localPx - float2(0.0, ambientY), in.cardHalfPx, radius, ambientSigma) * mix(0.14, 0.34, hoverAmt);
-
-        float combined = saturate(contactA + ambientA * (1.0 - contactA * 0.5));
-        float shadowAlpha = combined * shadowStrength * smoothstep(-1.0, 1.5, d);
-        if (shadowAlpha > 0.001) {
-            float tpdf = (interleavedGradientNoise(in.position.xy) - interleavedGradientNoise(in.position.xy + float2(17.0, 31.0))) / 255.0;
-            shadowAlpha = saturate(shadowAlpha + tpdf);
-        }
-        outColor = float4(0.0, 0.0, 0.0, shadowAlpha * opacity);
-    }
-
-    // Zero-radius axis-aligned cards use exact binary coverage (eliminates 1px Porter-Duff 0.75 crease on abutting strips)
-    bool isAxisAlignedZeroRadius = (radius <= 0.25)
-        && (abs(dfdx(in.localPx.y)) < 1e-3)
-        && (abs(dfdy(in.localPx.x)) < 1e-3);
-    float cardMask = isAxisAlignedZeroRadius
-        ? (d <= 0.0005 ? 1.0 : 0.0)
-        : (1.0 - smoothstep(-aa * 0.65, aa * 0.65, d));
-    if (cardMask <= 0.001) {
-        if (outColor.a <= 0.001) discard_fragment();
-        return outColor;
-    }
-
-    // 2. Sample media: solid/shimmer, RGBA texture, zero-copy YCbCr 420v video, or procedural art
-    float2 mediaCardUV = clamp(in.cardUV, 0.0, 1.0);
-    float2 uv = mix(in.uvRect.xy, in.uvRect.zw, mediaCardUV);
-    float3 baseRGB = in.tintColor.rgb;
-
-    if (shimmerActive > 0.5 && mediaFade < 0.99) {
-        float diag = (in.cardUV.x * 0.72 + in.cardUV.y * 0.28) - fract(time * 0.55) * 2.2 + 0.6;
-        float band = exp(-diag * diag * 16.0);
-        float3 shimCeil = max(float3(1.0), baseRGB);
-        baseRGB = min(baseRGB + float3(0.065 * band), shimCeil);
-    }
-
-    if (mediaMode > 2.5) {
-        // Generic subtle tint gradient fallback when no texture is bound
-        float grad = smoothstep(0.0, 1.0, mediaCardUV.y);
-        baseRGB = saturate(mix(in.tintColor.rgb * 1.15, in.tintColor.rgb * 0.78, grad));
-    } else if (mediaMode > 0.5) {
-        float3 texRGB = zkSanitize4(rgbaTex.sample(s, uv)).rgb;
-        baseRGB = mix(baseRGB, texRGB, mediaFade);
-    }
-
-    if (mediaMode > 1.5 && mediaMode < 2.5 && videoFade > 0.005) {
-        float yVal = videoYTex.sample(s, uv).r;
-        float2 cbcr = videoCbCrTex.sample(s, uv).rg;
-        float3 vidRGB = ycbcrToDisplayP3(yVal, cbcr);
-        baseRGB = mix(baseRGB, vidRGB, videoFade);
-    }
-
-    // 3. Optional bottom isotropic Vogel-disk hover caption blur or reading scrim
-    if (captionBlurH > 1.0) {
-        float distFromBottom = (in.cardHalfPx.y - in.localPx.y);
-        float capT = 1.0 - smoothstep(0.0, captionBlurH, distFromBottom);
-        if (capT > 0.002) {
-            float eased = capT * capT * (3.0 - 2.0 * capT);
-            if (mediaMode > 0.5 && mediaMode < 2.5) {
-                float2 uvSpan = in.uvRect.zw - in.uvRect.xy;
-                float2 rUV = uvSpan * float2(0.016, 0.022);
-                float2 offsets[9] = {
-                    float2( 0.000,  0.000), float2( 0.420,  0.000), float2(-0.310,  0.290),
-                    float2(-0.110, -0.410), float2( 0.620,  0.520), float2(-0.740,  0.340),
-                    float2(-0.560, -0.620), float2( 0.340, -0.740), float2( 0.850, -0.200)
-                };
-                float weights[9] = { 0.22, 0.13, 0.13, 0.13, 0.085, 0.085, 0.08, 0.075, 0.065 };
-                bool hasLiveVid = (mediaMode > 1.5 && mediaMode < 2.5 && videoFade > 0.005);
-                float3 bl = float3(0.0);
-                for (int k = 0; k < 9; ++k) {
-                    float2 suv = clamp(uv + offsets[k] * rUV, in.uvRect.xy, in.uvRect.zw);
-                    float3 sampleRGB = mix(in.tintColor.rgb, zkSanitize4(rgbaTex.sample(s, suv, level(1.8))).rgb, mediaFade);
-                    if (hasLiveVid) {
-                        float sy = videoYTex.sample(s, suv).r;
-                        float2 scb = videoCbCrTex.sample(s, suv).rg;
-                        sampleRGB = mix(sampleRGB, ycbcrToDisplayP3(sy, scb), videoFade);
-                    }
-                    bl += sampleRGB * weights[k];
-                }
-                bl = mix(bl, float3(0.02, 0.02, 0.025), 0.28);
-                baseRGB = mix(baseRGB, bl, eased);
-            } else {
-                baseRGB = mix(baseRGB, float3(0.02, 0.02, 0.03), eased * 0.48);
-            }
-        }
-    } else if (scrimStrength > 0.001) {
-        float scrimT = smoothstep(0.45, 1.0, in.cardUV.y);
-        baseRGB = mix(baseRGB, float3(0.0), scrimT * scrimStrength);
-    }
-
-    // 4. Cursor-tracked Apple TV specular highlight
-    if (hoverAmt > 0.005) {
-        float2 specCenter = (in.params1.xy + 1.0) * 0.5;
-        float2 aspectDelta = (in.cardUV - specCenter) * float2(in.cardHalfPx.x / max(in.cardHalfPx.y, 1.0), 1.0);
-        float distSpec = length(aspectDelta);
-        float spec = exp(-distSpec * distSpec * 3.8) * 0.12 * hoverAmt;
-        float3 specCeil = max(float3(1.0), baseRGB);
-        baseRGB = clamp(baseRGB + float3(spec), float3(0.0), specCeil);
-    }
-
-    // 5. Crisp hairline or focus selection ring
-    if (selRingW > 0.1) {
-        float innerRing = smoothstep(-selRingW - 0.8, -selRingW, d) * (1.0 - smoothstep(-0.5, 0.5, d));
-        baseRGB = mix(baseRGB, in.borderColor.rgb, innerRing * in.borderColor.a);
-    } else if (borderW > 0.05 && in.borderColor.a > 0.001) {
+    if (borderW > 0.05 && in.borderColor.a > 0.001) {
         float rim = smoothstep(-borderW - 0.85, -borderW * 0.35, d) * (1.0 - smoothstep(-0.35, 0.5, d));
-        baseRGB = mix(baseRGB, in.borderColor.rgb, rim * in.borderColor.a);
+        float bA = rim * saturate(in.borderColor.a);
+        float compA = bA + outA * (1.0 - bA);
+        outRGB = (compA > 1e-5)
+            ? (in.borderColor.rgb * bA + outRGB * outA * (1.0 - bA)) / compA
+            : float3(0.0);
+        outA = compA;
     }
 
-    float surfaceAlpha = (mediaMode > 0.5 && mediaMode < 2.5)
-        ? mix(saturate(in.tintColor.a), 1.0, saturate(mediaFade))
-        : saturate(in.tintColor.a);
-    float finalAlpha = opacity * surfaceAlpha * (1.0 - dimAmount * 0.6);
-    float4 cardCol = float4(baseRGB, cardMask * finalAlpha);
-    float outA = saturate(cardCol.a + outColor.a * (1.0 - cardCol.a));
-    float3 outRGB = (cardCol.rgb * cardCol.a + outColor.rgb * outColor.a * (1.0 - cardCol.a)) / max(outA, 1e-5);
-    return float4(max(outRGB, float3(0.0)), outA);
+    float finalA = saturate(quadMask * outA * opacity);
+    if (finalA <= 0.001) discard_fragment();
+    return float4(outRGB, finalA);
 }
 
 // ============================================================================
@@ -1938,7 +1675,6 @@ inline float3 applyMaterialBlend(float3 dst, float4 src, float modeF) {
 
 inline float4 evaluateUISurfaceCore(
     UIVertexOut in,
-    constant LiquidFieldUniforms& liquidField,
     texture2d<float> glassMipTex,
     texture2d<float> sceneTex
 ) {
@@ -2422,196 +2158,6 @@ inline float4 evaluateUISurfaceCore(
     }
 
     // Mode 10: N-Body Calibrated Apple Liquid Glass SDF Field (up to 10 live capsules + capillary ripple waves!)
-    // Uses ZeroKit's exact macOS 27 calibrated Apple Liquid Glass optics (0.31/255 MAE): variable-blur inner refraction,
-    // 2-tap BlurFill, outer refraction, MaxLuma + decoupled FaceColorMatrix, edge bleed, erfc ring shadow,
-    // @2 CASDFKeyFillHighlightEffect + vibrant rim + meniscus catch-light, and 0.5pt outer bevel (ZERO fake plastic blobs!).
-    if (mode > 9.5) {
-        float backing = max(in.params1.w, 1.0);
-        float gs = saturate(glassStrength);
-        float2 pPt = (in.rect.xy + in.localTopLeft) / backing;
-        float meniscus = 0.0;
-        float dPt = evalLiquidFieldSDF(pPt, liquidField, meniscus);
-        float aaPt = max(fwidth(dPt), 1e-4);
-        float coverage = saturate(0.5 - dPt / aaPt);
-
-        float userFrost = saturate(liquidField.meta.z);
-        float reduceTransp = in.params2.x;
-
-        // Smooth SDF gradient + traveling capillary ripple wave perturbation
-        float eps = 0.55;
-        float tmpM = 0.0;
-        float dx = evalLiquidFieldSDF(pPt + float2(eps, 0.0), liquidField, tmpM) - dPt;
-        float dy = evalLiquidFieldSDF(pPt + float2(0.0, eps), liquidField, tmpM) - dPt;
-        float2 baseNrm = normalize(float2(dx, dy) + float2(1e-5, 0.0));
-
-        int rCount = min(3, int(liquidField.meta.w + 0.5));
-        float2 rippleNrm = float2(0.0);
-        for (int ri = 0; ri < rCount; ++ri) {
-            float4 rp = liquidField.ripples[ri];
-            if (rp.w > 0.002 && rp.z < 1.8) {
-                float2 dv = pPt - rp.xy;
-                float dist = length(dv);
-                float front = rp.z * 210.0;
-                float env = exp(-rp.z * 2.8) * exp(-abs(dist - front) * 0.024) * rp.w;
-                float wave = sin(dist * 0.24 - rp.z * 17.0) * env;
-                rippleNrm += (dv / max(dist, 2.0)) * wave * 0.24;
-            }
-        }
-        float2 nrm = normalize(baseNrm + rippleNrm);
-
-        // Clean grounded SDF drop shadow outside the fused glass silhouette
-        float shadMen = 0.0;
-        float dShad = evalLiquidFieldSDF(pPt - float2(0.0, 9.0), liquidField, shadMen);
-        float shadAlpha = smoothstep(22.0, -2.0, dShad) * mix(0.42, 0.16, lightMode) * (1.0 - coverage);
-
-        // Exact Apple `glass_background` outer 0.5pt dark bevel (`stroke_mode = 1`, Schlick p = 0.5)
-        float kfhBg = 0.0;
-        if (dPt >= -aaPt && dPt < 0.5 + aaPt) {
-            float bgEdge = saturate(dPt / aaPt + 0.5) * saturate((0.5 - dPt) / aaPt + 0.5);
-            float tB = saturate(dPt / 0.5);
-            float fallB = (tB < 1.0) ? (0.25 + 0.75 * (1.0 - tB)) : 0.0;
-            float cosSpread = mix(0.25881904, -0.10452846, lightMode);
-            float invSpread = 1.0 / max(1.0 - cosSpread, 1e-6);
-            float lkB = saturate(( nrm.x - cosSpread) * invSpread) * fallB * bgEdge;
-            float lfB = saturate((-nrm.x - cosSpread) * invSpread) * fallB * bgEdge;
-            kfhBg = (lkB / max(1.0 + 0.5 * (1.0 - lkB), 1e-6) + lfB / max(1.0 + 0.5 * (1.0 - lfB), 1e-6)) * gs;
-        }
-        if (coverage <= 0.002 && kfhBg <= 1e-5 && shadAlpha <= 0.002) discard_fragment();
-
-        float2 minUV = float2(0.001);
-        float2 maxUV = max(in.uvScale - float2(0.001), float2(0.002));
-        float2 dispDir = nrm * backing * in.invRes;
-        float2 texSize0 = float2(float(max(1u, glassMipTex.get_width(0))), float(max(1u, glassMipTex.get_height(0))));
-        float2 quarterTexel = float2(0.25) / texSize0;
-
-        float3 col = float3(0.0);
-        if (coverage > 0.002) {
-            if (reduceTransp > 0.5) {
-                col = (lightMode > 0.5) ? float3(0.92, 0.94, 0.97) : float3(0.16, 0.19, 0.25);
-            } else {
-                float negD = -dPt;
-                float innerDisp = appleRefractionOffset(negD, 1.0 / 20.0, -60.0 * gs);
-                float2 refrUV = clamp(in.sampleUV + innerDisp * dispDir, minUV, maxUV);
-
-                // Step 1: Variable-blur inner refraction (frost=0 Apple Clear Glass -> frost=1 Apple Regular Glass)
-                float refrD = innerDisp + dPt;
-                float bd0 = -36.0;
-                float bd1 = -1.0;
-                float s0 = saturate((refrD - bd0) / max(bd1 - bd0, 1e-4));
-                float s1 = saturate((refrD - bd1) / 1.0);
-                float blurAlpha = 0.8 - s0 * 0.4 - s1 * (-0.1);
-                float effBlurR = blurAlpha * 5.0 * userFrost;
-                float baseLod = appleBlurRadiusToLod(effBlurR);
-                float4 baseRaw = (effBlurR < 0.25)
-                    ? zkSanitize4(sceneTex.sample(s, refrUV))
-                    : glassMipTex.sample(sMip, refrUV, level(baseLod));
-                float3 baseRGB = baseRaw.rgb / max(baseRaw.a, 1e-6);
-
-                // Step 2: BlurFill (2-tap diagonal mip lookup at r=8, scaled by frost)
-                float bfLod = appleBlurRadiusToLod(mix(1.5, 8.0, userFrost));
-                float2 bfOff = float2(bfLod) * quarterTexel;
-                float4 bf0 = glassMipTex.sample(sMip, clamp(in.sampleUV + bfOff, minUV, maxUV), level(bfLod));
-                float4 bf1 = glassMipTex.sample(sMip, clamp(in.sampleUV - bfOff, minUV, maxUV), level(bfLod));
-                float4 bfAvg = (bf0 + bf1) * 0.5;
-                float3 bfRGB = bfAvg.rgb / max(bfAvg.a, 1e-6);
-
-                float3 blendedDark = 0.9 * min(baseRGB, bfRGB) + 0.1 * baseRGB;
-                float3 blendedLight = 0.9 * max(baseRGB, bfRGB) + 0.1 * baseRGB;
-                float3 faceRGB = mix(mix(blendedDark, blendedLight, lightMode), bfRGB, 0.5 * userFrost);
-
-                // Step 3: Outer Refraction (+49/39.2, opacity 0.6 on d in [-1, 0])
-                float outerDisp = appleRefractionOffset(negD, 1.0 / 39.2, 49.0 * gs);
-                float4 outerRaw = glassMipTex.sample(sMip, clamp(in.sampleUV + outerDisp * dispDir, minUV, maxUV), level(max(0.0, baseLod - 0.5)));
-                float3 outerRGB = outerRaw.rgb / max(outerRaw.a, 1e-6);
-                float rt = saturate(dPt + 1.0) * 0.6;
-                faceRGB = mix(faceRGB, outerRGB, rt);
-
-                // Step 4: MaxLuma Soft Compression + Decoupled Luma/Chroma FaceColorMatrix
-                float darkMlc = mix(0.25, 0.65, userFrost);
-                float3 darkPre = appleApplyMaxLuma(faceRGB, darkMlc);
-                float3 darkCol = appleApplyGlassMatrix(darkPre, 1.125, mix(0.04, 0.125, userFrost), 1.3, float4(0.0));
-                float3 lightPre = appleApplyMaxLuma(faceRGB, 1.0 - 0.94);
-                float3 lightCol = appleApplyGlassMatrix(lightPre, 1.03, mix(0.16, 0.40, userFrost), 1.2, float4(1.0, 1.0, 1.0, mix(0.06, 0.20, userFrost)));
-                col = mix(darkCol, lightCol, lightMode);
-
-                // Step 5: Edge Bleed (68.6pt, op=0.8 Dark / 0.5 Light, scaled by frost)
-                float bleedOp = mix(0.8, 0.5, lightMode) * userFrost;
-                if (bleedOp > 0.001) {
-                    float bleedDisp = appleRefractionOffset(negD, 1.0 / 68.6, 68.6 * gs);
-                    float lodBleed = appleBlurRadiusToLod(68.6);
-                    float4 bRaw = glassMipTex.sample(sMip, clamp(in.sampleUV + bleedDisp * dispDir, minUV, maxUV), level(lodBleed));
-                    float3 bRGB = bRaw.rgb / max(bRaw.a, 1e-6);
-                    float3 bCmDark = appleApplyGlassMatrix(bRGB, 0.5, 0.125, 1.0, float4(0.0));
-                    float3 bCmLight = appleApplyGlassMatrix(bRGB, 1.0, 0.9, 1.2, float4(0.0));
-                    float3 bCm = mix(bCmDark, bCmLight, lightMode);
-                    float bDist = saturate(1.0 - dPt);
-                    float fLuma = saturate(dot(col, float3(0.2125, 0.7154, 0.0721)));
-                    float dl = mix(1.0 - fLuma, fLuma, lightMode);
-                    float tm = (dl * dl) * bDist;
-                    float bw = (tm * tm) * bleedOp;
-                    col = mix(col, bCm, bw);
-                }
-
-                // Step 6: Ring Shadow (offset +8pt down along fused N-body SDF, stroke 4pt, blur 5pt, opacity 0.06)
-                float rsMen = 0.0;
-                float rsD = evalLiquidFieldSDF(pPt - float2(0.0, 8.0), liquidField, rsMen);
-                float rd0 = rsD / 5.0;
-                float rsBand = saturate(appleApproxErfcHalf(rd0 * 0.7071) - appleApproxErfcHalf((rd0 + 0.8) * 0.7071));
-                col *= (1.0 - 0.06 * rsBand);
-
-                // Step 7: Exact @2 CASDFKeyFillHighlightEffect + appleVibrantRimColor + meniscus catch-light
-                float ndotl = -nrm.y;
-                float tS = saturate(negD / 1.0);
-                float fS = (tS < 1.0) ? (0.25 + 0.75 * (1.0 - tS)) : 0.0;
-                float aaS = saturate(negD / aaPt + 0.5) * saturate((1.0 - negD) / aaPt + 0.5);
-                float lkS = saturate(ndotl) * fS * aaS;
-                float lfS = saturate(-ndotl) * fS * aaS;
-
-                float spDiff = cos(1.5707963 * 0.65);
-                float invSpDiff = 1.0 / max(1.0 - spDiff, 1e-6);
-                float tD = saturate(negD / 8.0);
-                float fD = 1.0 - tD;
-                float aaD = saturate(negD / aaPt + 0.5) * saturate((8.0 - negD) / aaPt + 0.5);
-                float lkD = saturate(( ndotl - spDiff) * invSpDiff) * fD * aaD;
-                float lfD = saturate((-ndotl - spDiff) * invSpDiff) * fD * aaD;
-                float dk = lkD / max(1.0 + 11.3333 * (1.0 - lkD), 1e-6);
-                float df = lfD / max(1.0 + 11.3333 * (1.0 - lfD), 1e-6);
-
-                float menRim = meniscus * fS * aaS * 0.35;
-                float rimA = saturate((lkS + lfS + dk + df + menRim) * gs);
-                float3 vDst = appleVibrantRimColor(col);
-                col = saturate(col * (1.0 - rimA) + vDst * rimA);
-                float edrBoost10 = min(16.0, max(0.0, in.params2.z));
-                if (edrBoost10 > 0.001) {
-                    col = min(col + float3((lkS + lfS + menRim) * gs * edrBoost10), float3(32.0));
-                }
-            }
-        }
-
-        // Step 8: Composite fused calibrated Liquid Glass + 0.5pt outer dark bevel + grounded shadow
-        if (kfhBg > 1e-5 && coverage < 0.999) {
-            float3 ambientBg10 = (lightMode > 0.5) ? float3(0.96, 0.96, 0.97) : float3(0.04, 0.04, 0.048);
-            float4 bgM0Raw = zkSanitize4(glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0)));
-            float3 bgM0 = bgM0Raw.rgb + ambientBg10 * (1.0 - saturate(bgM0Raw.a));
-            float3 bgCmDark = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - 0.35), 1.125, 0.125, 1.3, float4(0.0));
-            float3 bgCmLight = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - 0.94), 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
-            float3 bgCm = min(mix(bgCmDark, bgCmLight, lightMode), bgM0);
-            float3 ext = mix(bgM0, bgCm, kfhBg);
-            float3 darkened = saturate(ext * (1.0 + (-0.25 * kfhBg) * (3.0 - 2.0 * ext)));
-            float extA = (1.0 - coverage) * kfhBg;
-            float outA = saturate(coverage + extA + shadAlpha);
-            if (outA <= 0.001) discard_fragment();
-            float3 outRGB = (col * coverage + darkened * extA) / outA;
-            return float4(in.params2.z > 0.001 ? max(outRGB, float3(0.0)) : saturate(outRGB), outA * opacity);
-        }
-
-        float outA = saturate(coverage + shadAlpha);
-        if (outA <= 0.002) discard_fragment();
-        float3 finalRGB = (col * coverage) / max(outA, 1e-4);
-        float dither = (interleavedGradientNoise(in.position.xy) - 0.5) / 255.0;
-        return float4(in.params2.z > 0.001 ? max(finalRGB + dither, float3(0.0)) : saturate(finalRGB + dither), outA * opacity);
-    }
-
     // Mode 8: Live-Reversed macOS 27.2 Window & Sidebar Materials (empirically calibrated 1:1 against macOS 27.2 WindowServer!)
     //   params2.y == 0: macOS 27.2 Glass Sidebar (blur=10, innerRefr=-60/20, outerRefr=0, bleed=0, kfh=0,
     //                   Dark: White=0.50, Black=0.10, Sat=0.60 + 10% CAChameleon; Light: White=1.03, Black=0.40, Sat=1.20, Fill=(1,1,1,0.20), MaxLuma=0.85 + 5% CAChameleon)
@@ -2819,27 +2365,6 @@ inline float4 evaluateUISurfaceCore(
         return float4(saturate(outRGB), outA * opacity);
     }
 
-    // Mode 5: GPU Analytical Cubic Bezier Ribbon (Zipper Living Diff connector — zero CPU tessellation)
-    if (mode > 4.5) {
-        float2 uv = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), float2(0.0), float2(1.0));
-        // Smooth S-curve cubic Hermite (exact C1 horizontal tangents at x=0 and x=1)
-        float t = uv.x * uv.x * (3.0 - 2.0 * uv.x);
-        float yTop = mix(in.params2.x, in.params2.z, t);
-        float yBot = mix(in.params2.y, in.params2.w, t);
-        float lo = min(yTop, yBot);
-        float hi = max(yTop, yBot);
-        float pxY = uv.y * in.rect.w;
-        float distTop = pxY - lo * in.rect.w;
-        float distBot = hi * in.rect.w - pxY;
-        float edge = smoothstep(-1.0, 1.0, min(distTop, distBot));
-        if (edge <= 0.002) discard_fragment();
-        // Luminous top/bottom hairline rim on the ribbon
-        float rim = (1.0 - smoothstep(0.0, 2.2 * max(in.params1.w, 1.0), min(abs(distTop), abs(distBot)))) * 0.45;
-        float3 col = mix(in.fillColor.rgb, in.borderColor.rgb, rim);
-        float alpha = (in.fillColor.a + rim * 0.35) * edge * opacity;
-        return float4(col, saturate(alpha));
-    }
-
     // Mode 3: Exact analytical 2D erf Gaussian drop shadow quad (supports hollow squircle occluder early-discard!)
     if (mode > 2.5) {
         float sigma = max(in.params1.y, 0.5);
@@ -2874,31 +2399,39 @@ inline float4 evaluateUISurfaceCore(
 
 fragment float4 uiSurfaceFragment(
     UIVertexOut in [[stage_in]],
-    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
     texture2d<float> glassMipTex [[texture(0)]],
     texture2d<float> sceneTex [[texture(1)]]
 ) {
-    return evaluateUISurfaceCore(in, liquidField, glassMipTex, sceneTex);
+    return evaluateUISurfaceCore(in, glassMipTex, sceneTex);
 }
 
 fragment float4 uiSurfaceFragmentPlusLighter(
     UIVertexOut in [[stage_in]],
-    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
     texture2d<float> glassMipTex [[texture(0)]],
     texture2d<float> sceneTex [[texture(1)]],
     float4 dst [[color(0)]]
 ) {
-    return zkClampedVibrantBlend(evaluateUISurfaceCore(in, liquidField, glassMipTex, sceneTex), dst, false);
+    return zkClampedVibrantBlend(evaluateUISurfaceCore(in, glassMipTex, sceneTex), dst, false);
 }
 
 fragment float4 uiSurfaceFragmentPlusDarker(
     UIVertexOut in [[stage_in]],
-    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
     texture2d<float> glassMipTex [[texture(0)]],
     texture2d<float> sceneTex [[texture(1)]],
     float4 dst [[color(0)]]
 ) {
-    return zkClampedVibrantBlend(evaluateUISurfaceCore(in, liquidField, glassMipTex, sceneTex), dst, true);
+    return zkClampedVibrantBlend(evaluateUISurfaceCore(in, glassMipTex, sceneTex), dst, true);
+}
+
+/// Dedicated low-register-pressure calibrated Liquid Glass fragment entrypoint (Mode 1 only).
+fragment float4 uiLiquidGlassFragment(
+    UIVertexOut in [[stage_in]],
+    texture2d<float> glassMipTex [[texture(0)]]
+) {
+    if (isClippedDual(in.position.xy, in.pixelPos, in.clipRect)) {
+        discard_fragment();
+    }
+    return evaluateMode1LiquidGlass(in, glassMipTex, true, true);
 }
 
 // ============================================================================
@@ -2920,7 +2453,7 @@ vertex GlyphVertexOut glyphQuadVertex(
     float2 localPos = g.rect.xy + c * g.rect.zw;
     float2 pos = localPos;
     bool hasXform = (abs(g.xform.z) > 1e-5 || abs(g.xform.w - 1.0) > 1e-5);
-    if (hasXform && g.cardTransform1.x <= 0.01) {
+    if (hasXform) {
         float2 rd = pos - g.xform.xy;
         pos = g.xform.xy + float2(rd.x * g.xform.w - rd.y * g.xform.z,
                                   rd.x * g.xform.z + rd.y * g.xform.w);
@@ -2966,34 +2499,7 @@ vertex GlyphVertexOut glyphQuadVertex(
         }
     }
     float2 screenPx;
-    float4 clipPos;
-    if (g.cardTransform1.x > 0.01) {
-        // Perspective-correct 3D card-attached glyph projection (matches tilting 3D cards 1:1!)
-        float2 centerPx = g.cardTransform0.xy;
-        float tiltX = g.cardTransform0.z;
-        float tiltY = g.cardTransform0.w;
-        float hoverScale = g.cardTransform1.x;
-        float focal = max(g.cardTransform1.y, 320.0);
-        float2 local = (pos - centerPx) * hoverScale;
-        float3 p3 = float3(local.x, local.y, 0.0);
-        float cy = cos(tiltY), sy = sin(tiltY);
-        p3 = float3(p3.x * cy + p3.z * sy, p3.y, -p3.x * sy + p3.z * cy);
-        float cx = cos(tiltX), sx = sin(tiltX);
-        p3 = float3(p3.x, p3.y * cx - p3.z * sx, p3.y * sx + p3.z * cx);
-        float clipW = max(focal - p3.z, 200.0) / focal;
-        float2 projected = centerPx + p3.xy / clipW;
-        if (hasXform) {
-            float2 rd = projected - g.xform.xy;
-            projected = g.xform.xy + float2(rd.x * g.xform.w - rd.y * g.xform.z,
-                                            rd.x * g.xform.z + rd.y * g.xform.w);
-        }
-        float2 ndc = (projected / resolution) * 2.0 - 1.0;
-        ndc.y = -ndc.y;
-        clipPos = float4(ndc * clipW, 0.0, clipW);
-        screenPx = projected;
-    } else {
-        clipPos = projectStage3DClip(pos, liftZPx, resolution, frame, screenPx);
-    }
+    float4 clipPos = projectStage3DClip(pos, liftZPx, resolution, frame, screenPx);
     GlyphVertexOut out;
     out.position = clipPos;
     out.uv = uv;

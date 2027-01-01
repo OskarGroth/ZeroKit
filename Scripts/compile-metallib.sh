@@ -33,13 +33,18 @@ ui_glass = extract_named(core_text, "uiGlassFragmentSource", core_path)
 
 if ext_path == "":
     body = extract_named(core_text, "coreBody", core_path)
+    msl = shared_header + "\n" + shared_passes + "\n" + ui_solid + "\n" + ui_glass + "\n" + body
     src_label = core_path.split("/")[-1]
+elif ext_path.endswith("ZeroKitUIShaders.swift"):
+    ext_text = open(ext_path, "r", encoding="utf-8").read()
+    body = extract_named(ext_text, "extensionSource", ext_path)
+    msl = shared_header + "\n" + body
+    src_label = ext_path.split("/")[-1]
 else:
     ext_text = open(ext_path, "r", encoding="utf-8").read()
     body = extract_named(ext_text, "extensionSource", ext_path)
+    msl = shared_header + "\n" + shared_passes + "\n" + ui_solid + "\n" + ui_glass + "\n" + body
     src_label = ext_path.split("/")[-1]
-
-msl = shared_header + "\n" + shared_passes + "\n" + ui_solid + "\n" + ui_glass + "\n" + body
 
 h = 14695981039346656037
 prime = 1099511628211
@@ -139,6 +144,13 @@ compile_shader_bundle \
     "" \
     "$ROOT/Sources/ZeroKitCore/Shaders/ZeroKitCompiledShaders.swift" \
     "ZeroKitCompiledShaders"
+
+compile_shader_bundle \
+    "ZeroKitUI" \
+    "$ROOT/Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift" \
+    "$ROOT/Sources/ZeroKitUI/Shaders/ZeroKitUIShaders.swift" \
+    "$ROOT/Sources/ZeroKitUI/Shaders/ZeroKitUICompiledShaders.swift" \
+    "ZeroKitUICompiledShaders"
 
 compile_shader_bundle \
     "ZeroKitShowcase" \

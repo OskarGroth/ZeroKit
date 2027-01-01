@@ -105,7 +105,7 @@ final class SuperspaceSynergyTests: XCTestCase {
 
         let scene = ctx.finishScene()
         XCTAssertTrue(scene.needsBlurPyramid)
-        XCTAssertEqual(scene.layerCards[RenderLayer.cards.rawValue].count, 4)
+        XCTAssertEqual(scene.layerQuads[RenderLayer.cards.rawValue].count, 4)
 
         let (img, _) = try compositor.encodeOffscreen(scene: scene)
 
@@ -149,7 +149,7 @@ final class SuperspaceSynergyTests: XCTestCase {
             nearestSampling: true
         )
         let fitScene = ctx.finishScene()
-        let fitCmd = try XCTUnwrap(fitScene.layerCards[RenderLayer.cards.rawValue].first)
+        let fitCmd = try XCTUnwrap(fitScene.layerQuads[RenderLayer.cards.rawValue].first)
         XCTAssertEqual(fitCmd.instance.rect.x, 0, accuracy: 0.5)
         XCTAssertEqual(fitCmd.instance.rect.y, 50, accuracy: 0.5)   // 25pt * 2x
         XCTAssertEqual(fitCmd.instance.rect.z, 200, accuracy: 0.5)  // 100pt * 2x
@@ -162,7 +162,7 @@ final class SuperspaceSynergyTests: XCTestCase {
         ctx.beginFrame(viewportPt: CGSize(width: 200, height: 200), scale: 1.0, isLightMode: false, time: 0)
         ctx.addTexture(tex, in: CGRect(x: 0, y: 0, width: 100, height: 100), contentMode: .fill, uvRect: SIMD4<Float>(0, 0, 1, 1))
         let fillScene = ctx.finishScene()
-        let fillCmd = try XCTUnwrap(fillScene.layerCards[RenderLayer.cards.rawValue].first)
+        let fillCmd = try XCTUnwrap(fillScene.layerQuads[RenderLayer.cards.rawValue].first)
         XCTAssertEqual(fillCmd.instance.uvRect.x, 0.25, accuracy: 1e-4)
         XCTAssertEqual(fillCmd.instance.uvRect.z, 0.75, accuracy: 1e-4)
 
@@ -178,7 +178,7 @@ final class SuperspaceSynergyTests: XCTestCase {
             ctx.addTexture(tex, in: CGRect(x: 0, y: 0, width: 64, height: 64), retainedRefs: [token])
             let s1 = ctx.finishScene()
             let s2 = ctx.finishScene()
-            XCTAssertEqual(s1.totalCards, s2.totalCards, "finishScene() must remain idempotent")
+            XCTAssertEqual(s1.totalQuads, s2.totalQuads, "finishScene() must remain idempotent")
             ctx.releaseFrameResources()
             XCTAssertFalse(didReleaseGPU, "retainedRef must remain alive while RenderScene holds it")
             _ = try? compositor.encodeOffscreen(scene: s1)

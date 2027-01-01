@@ -185,7 +185,7 @@ public extension RenderContext {
     ) {
         guard rectPt.width > 1, rectPt.height > 1, opacity > 0.002 else { return }
         let uvRect = flipY ? SIMD4<Float>(0, 1, 1, 0) : SIMD4<Float>(0, 0, 1, 1)
-        let inst = CardInstanceGPU(
+        let inst = TexturedQuadInstanceGPU(
             rect: toPx(rectPt),
             clipRect: toClipPx(clipPt),
             uvRect: uvRect,
@@ -197,7 +197,7 @@ public extension RenderContext {
             params3: SIMD4<Float>(0, reflectionFade, nearestSampling ? 1.0 : 0.0, scale),
             params4: SIMD4<Float>(0, invert1Bit ? 1.0 : 0.0, 0, 0)
         )
-        appendCardCommand(CardDrawCommand(instance: inst, rgbaTexture: texture), layer: layer)
+        appendQuadCommand(TexturedQuadDrawCommand(instance: inst, rgbaTexture: texture), layer: layer)
     }
 
     /// Showcase-only single-pass dual-texture GPU morphological icon morph (`mediaMode == 5.0`),
@@ -219,7 +219,7 @@ public extension RenderContext {
     ) {
         guard rectPt.width > 1, rectPt.height > 1, opacity > 0.002 else { return }
         let uvRect = flipY ? SIMD4<Float>(0, 1, 1, 0) : SIMD4<Float>(0, 0, 1, 1)
-        let inst = CardInstanceGPU(
+        let inst = TexturedQuadInstanceGPU(
             rect: toPx(rectPt),
             clipRect: toClipPx(clipPt),
             uvRect: uvRect,
@@ -231,6 +231,6 @@ public extension RenderContext {
             params3: SIMD4<Float>(0, reflectionFade, nearestA ? 1.0 : 0.0, scale),
             params4: SIMD4<Float>(invertB ? 1.0 : 0.0, invertA ? 1.0 : 0.0, nearestB ? 1.0 : 0.0, 0)
         )
-        appendCardCommand(CardDrawCommand(instance: inst, rgbaTexture: textureA, videoYTexture: textureB), layer: layer)
+        appendQuadCommand(TexturedQuadDrawCommand(instance: inst, rgbaTexture: textureA, videoYTexture: textureB), layer: layer)
     }
 }

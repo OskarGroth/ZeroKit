@@ -395,7 +395,7 @@ public extension RenderScene {
             needsBlurPyramid: needsBlurPyramid,
             glassBandCount: glassBandsPx.count,
             totalUIInstances: totalUIInstances,
-            totalCards: totalCards,
+            totalCards: totalQuads,
             totalGlyphQuads: totalGlyphQuads,
             hitRegionCount: hitRegions.count,
             namedRects: named,

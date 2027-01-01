@@ -327,26 +327,45 @@ final class ZeroKitTests: XCTestCase {
             fm.fileExists(atPath: coreModuleURL.path),
             "Expected built ZeroKitCore.swiftmodule in \(candidateModuleDirs.map(\.path).joined(separator: " or ")) — standalone matrix must never skip silently"
         )
-        let coreOnlyDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("zerokit-core-only-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: coreOnlyDir, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: coreOnlyDir) }
+        let coreAndUIDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("zerokit-core-ui-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: coreAndUIDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: coreAndUIDir) }
 
         for item in try fm.contentsOfDirectory(at: moduleSearchDir, includingPropertiesForKeys: nil) {
             let name = item.lastPathComponent
-            if name.hasPrefix("ZeroKitCore.") && !name.hasSuffix(".o") && !name.hasSuffix(".a") {
-                try fm.createSymbolicLink(at: coreOnlyDir.appendingPathComponent(name), withDestinationURL: item)
+            if (name.hasPrefix("ZeroKitCore.") || name.hasPrefix("ZeroKitUI.")) && !name.hasSuffix(".o") && !name.hasSuffix(".a") {
+                try fm.createSymbolicLink(at: coreAndUIDir.appendingPathComponent(name), withDestinationURL: item)
             }
         }
 
-        let coreOnlyPath = coreOnlyDir.path
+        // Prepare copied-blueprint views (adding `import ZeroKitUI` to files copied out of `ZeroKitUI/Components/`
+        // just as `zerokit blueprints add` / `zerokit init` does).
+        let copiedStageDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("zerokit-copied-stage-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: copiedStageDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: copiedStageDir) }
+        func stagedCopyPath(for url: URL) throws -> String {
+            let dst = copiedStageDir.appendingPathComponent(url.lastPathComponent)
+            if !fm.fileExists(atPath: dst.path) {
+                var text = try String(contentsOf: url, encoding: .utf8)
+                if text.contains("import ZeroKitCore") && !text.contains("import ZeroKitUI"),
+                   let range = text.range(of: "import ZeroKitCore\n") {
+                    text.insert(contentsOf: "import ZeroKitUI\n", at: range.upperBound)
+                }
+                try text.write(to: dst, atomically: true, encoding: .utf8)
+            }
+            return dst.path
+        }
+
+        let sdkPath = coreAndUIDir.path
         let runTypecheck: @Sendable ([String], String) -> (Int32, String) = { files, swiftVersion in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
             proc.arguments = [
                 "swiftc", "-typecheck",
                 "-swift-version", swiftVersion,
-                "-I", coreOnlyPath
+                "-I", sdkPath
             ] + files
             let errPipe = Pipe()
             proc.standardError = errPipe
@@ -362,14 +381,6 @@ final class ZeroKitTests: XCTestCase {
             }
         }
 
-        // Negative isolation control: DataTableVirtualBlueprint WITHOUT ButtonAtom companion MUST fail
-        // (proves ZeroKitUI did not leak into the module search path!)
-        let negStatus = runTypecheck(
-            [blocksDir.appendingPathComponent("DataTableVirtualBlueprint.swift").path],
-            "5"
-        )
-        XCTAssertNotEqual(negStatus.0, 0, "Isolation check failed: DataTableVirtualBlueprint should not compile without ButtonAtom when ZeroKitUI is excluded")
-
         // Typecheck every single Component & Block with its exact registry companions in Swift 5 AND Swift 6!
         struct CheckJob: Sendable {
             let label: String
@@ -379,11 +390,11 @@ final class ZeroKitTests: XCTestCase {
         var jobs: [CheckJob] = []
         for entryURL in allEntries {
             let name = entryURL.deletingPathExtension().lastPathComponent
-            let companions = (companionMap[name] ?? []).map { root.appendingPathComponent($0).path }
-            for compPath in companions {
-                XCTAssertTrue(fm.fileExists(atPath: compPath), "Missing companion \(compPath) for \(name)")
+            let companions = (companionMap[name] ?? []).map { root.appendingPathComponent($0) }
+            for compURL in companions {
+                XCTAssertTrue(fm.fileExists(atPath: compURL.path), "Missing companion \(compURL.path) for \(name)")
             }
-            let fileList = [entryURL.path] + companions
+            let fileList = try [stagedCopyPath(for: entryURL)] + companions.map { try stagedCopyPath(for: $0) }
             jobs.append(CheckJob(label: "\(name) [Swift 5]", files: fileList, swiftVersion: "5"))
             jobs.append(CheckJob(label: "\(name) [Swift 6]", files: fileList, swiftVersion: "6"))
         }
@@ -1036,7 +1047,7 @@ final class ZeroKitTests: XCTestCase {
         )
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
         ctx.backdrop.style = .solid
-        ctx.addBehindWindowCutout(CGRect(x: 20, y: 20, width: 80, height: 80), radiusPt: 10)
+        ctx.addAlphaCutout(CGRect(x: 20, y: 20, width: 80, height: 80), radiusPt: 10)
         ctx.addRect(CGRect(x: 20, y: 20, width: 80, height: 80), fill: SIMD4(0.95, 0.95, 0.10, 1.0), layer: .glassChrome)
         ctx.addRect(CGRect(x: 140, y: 40, width: 80, height: 80), fill: SIMD4(0.10, 0.92, 0.25, 1.0), layer: .overlay)
         let singleScene = ctx.finishScene()
@@ -1692,7 +1703,7 @@ final class ZeroKitTests: XCTestCase {
 
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
         ctx.backdrop.style = .solid
-        ctx.addBehindWindowCutout(CGRect(x: 100, y: 80, width: 200, height: 120), radiusPt: 20, opacity: 1.0)
+        ctx.addAlphaCutout(CGRect(x: 100, y: 80, width: 200, height: 120), radiusPt: 20, opacity: 1.0)
         let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
         let px = extractRGBA(img)
 
@@ -2200,7 +2211,7 @@ final class ZeroKitTests: XCTestCase {
         ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0)
         lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, device: dev)
         let intactScene = ctx.finishScene()
-        XCTAssertEqual(intactScene.layerCards[RenderLayer.cards.rawValue].count, 1, "Settled intact photo must render as 1 continuous card to prevent internal antialiasing seams")
+        XCTAssertEqual(intactScene.layerQuads[RenderLayer.cards.rawValue].count, 1, "Settled intact photo must render as 1 continuous card to prevent internal antialiasing seams")
         let (intactImg, _) = try comp.encodeOffscreen(scene: intactScene)
         XCTAssertEqual(intactImg.width, 2560)
 
@@ -2210,7 +2221,7 @@ final class ZeroKitTests: XCTestCase {
         ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0.1)
         lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, device: dev)
         let scene = ctx.finishScene()
-        let cards = scene.layerCards[RenderLayer.cards.rawValue]
+        let cards = scene.layerQuads[RenderLayer.cards.rawValue]
         XCTAssertEqual(cards.count, 144, "Shatter must emit exactly 16x9 = 144 photo shards when exploded")
 
         var seen = Set<String>()
@@ -4454,7 +4465,7 @@ final class ZeroKitTests: XCTestCase {
                 ctx.addRect(CGRect(x: 32, y: 100, width: vp.width - 64, height: vp.height - 200), radiusPt: 10, fill: light ? SIMD4(0.99, 0.985, 0.97, 1) : SIMD4(0.11, 0.115, 0.13, 1), layer: layer, bypassStyleTransform: true)
             }
             ctx.drawText("Living Typography", xPt: 48, yPt: 140, role: .serifMedium, sizePt: 20.0, color: (arMode || !light) ? SIMD4(0.97, 0.985, 1.0, 0.99) : SIMD4(0.1, 0.1, 0.12, 1), layer: layer)
-            ctx.withRigidBody(offsetPt: .zero, pivotPt: CGPoint(x: 160, y: vp.height * 0.62), angleRad: 0.42) {
+            ctx.withTransform(offsetPt: .zero, pivotPt: CGPoint(x: 160, y: vp.height * 0.62), angleRad: 0.42) {
                 ctx.addRect(CGRect(x: 136, y: vp.height * 0.62 - 24, width: 48, height: 48), radiusPt: 4, fill: SIMD4(0.24, 0.56, 0.92, 0.95), border: SIMD4(1, 1, 1, 0.28), borderWidthPt: 0.6, layer: .cards)
             }
             ctx.addLiquidGlass(CGRect(x: 20, y: vp.height - 84, width: vp.width - 40, height: 56), radiusPt: 28, layer: .glassChrome)
@@ -4759,22 +4770,22 @@ final class ZeroKitTests: XCTestCase {
     // 57. GPU struct ABI parity + Aurora background shader offscreen render
     @MainActor
     func testAuroraUniforms80ByteABIAndOffscreenRender() throws {
-        XCTAssertEqual(MemoryLayout<AuroraUniformsGPU>.stride, 80, "AuroraUniformsGPU must be 80 bytes matching MSL")
         XCTAssertEqual(MemoryLayout<BlurUniformsGPU>.stride, 64, "BlurUniformsGPU must be 64 bytes matching MSL")
         XCTAssertEqual(MemoryLayout<CutoutUniformsGPU>.stride, 48, "CutoutUniformsGPU must be 48 bytes matching MSL")
-        XCTAssertEqual(MemoryLayout<GlyphInstanceGPU>.stride, 128, "GlyphInstanceGPU must be 128 bytes matching MSL")
+        XCTAssertEqual(MemoryLayout<GlyphInstanceGPU>.stride, 96, "GlyphInstanceGPU must be 96 bytes matching MSL (-32B after stripping cardTransform0/1)")
 
         let dev = try requireMetalDevice()
         let comp = try Compositor(device: dev)
         let ctx = RenderContext(atlas: comp.atlas)
         ctx.beginFrame(viewportPt: CGSize(width: 320, height: 200), scale: 2.0, isLightMode: false, time: 0.5)
-        ctx.aurora = AuroraBackgroundState(
+        ctx.skipDefaultBackdrop = true
+        ctx.addAuroraBackdrop(AuroraBackgroundState(
             enabled: true,
             tintColor: SIMD4<Float>(0.22, 0.52, 0.94, 0.45),
             secondaryTintColor: SIMD4<Float>(0.68, 0.28, 0.86, 0.35),
             baseColorOverride: SIMD4<Float>(0.05, 0.06, 0.09, 1.0),
             intensity: 1.0
-        )
+        ))
         let scene = ctx.finishScene()
         let (img, _) = try comp.encodeOffscreen(scene: scene)
         let rgba = extractRGBA(img)

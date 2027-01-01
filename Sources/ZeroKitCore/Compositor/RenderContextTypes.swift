@@ -33,62 +33,6 @@ import simd
     }
 }
 
-/// 80-byte GPU uniform block for dual-tone stretched C2-quintic GPU Aurora backgrounds.
-@_spi(ZeroKitGPU) public struct AuroraUniformsGPU {
-    public var resolution: SIMD2<Float>
-    public var baseColor: SIMD4<Float>
-    public var tintColor: SIMD4<Float>
-    public var secondaryTintColor: SIMD4<Float>
-    public var leadingInsetPx: Float
-    public var backingScale: Float
-    public var isLightMode: Float
-    public var intensity: Float
-
-    public init(
-        resolution: SIMD2<Float>,
-        baseColor: SIMD4<Float>,
-        tintColor: SIMD4<Float>,
-        secondaryTintColor: SIMD4<Float>,
-        leadingInsetPx: Float,
-        backingScale: Float,
-        isLightMode: Float,
-        intensity: Float
-    ) {
-        self.resolution = resolution
-        self.baseColor = baseColor
-        self.tintColor = tintColor
-        self.secondaryTintColor = secondaryTintColor
-        self.leadingInsetPx = leadingInsetPx
-        self.backingScale = backingScale
-        self.isLightMode = isLightMode
-        self.intensity = intensity
-    }
-}
-
-public struct AuroraBackgroundState: Sendable {
-    public var enabled: Bool
-    public var leadingInsetPt: CGFloat
-    public var tintColor: SIMD4<Float>
-    public var secondaryTintColor: SIMD4<Float>
-    public var baseColorOverride: SIMD4<Float>?
-    public var intensity: Float
-
-    public init(
-        enabled: Bool = false,
-        leadingInsetPt: CGFloat = 0,
-        tintColor: SIMD4<Float> = SIMD4<Float>(0.22, 0.38, 0.72, 0.28),
-        secondaryTintColor: SIMD4<Float> = SIMD4<Float>(0.36, 0.28, 0.66, 0.16),
-        baseColorOverride: SIMD4<Float>? = nil,
-        intensity: Float = 1.0
-    ) {
-        self.enabled = enabled
-        self.leadingInsetPt = leadingInsetPt
-        self.tintColor = tintColor
-        self.secondaryTintColor = secondaryTintColor
-        self.baseColorOverride = baseColorOverride
-        self.intensity = intensity
-    }
-}
 
 @_spi(ZeroKitGPU) public struct BlitUniformsGPU {
     public var uvScale: SIMD2<Float>
@@ -124,44 +68,6 @@ public struct AuroraBackgroundState: Sendable {
     }
 }
 
-/// N-Body Liquid-Crystal SDF field uniforms (up to 10 capsules/orbs + 3 capillary ripple impulses, 400 bytes).
-@_spi(ZeroKitGPU) public struct LiquidFieldUniformsGPU: Sendable {
-    public var meta: SIMD4<Float>      // x: count (0..10), y: smoothKPt, z: frost (0..1), w: rippleCount (0..3)
-    public var shapes0: SIMD4<Float>   // cx, cy, halfW, halfH (in pt)
-    public var shapes1: SIMD4<Float>
-    public var shapes2: SIMD4<Float>
-    public var shapes3: SIMD4<Float>
-    public var shapes4: SIMD4<Float>
-    public var shapes5: SIMD4<Float>
-    public var shapes6: SIMD4<Float>
-    public var shapes7: SIMD4<Float>
-    public var shapes8: SIMD4<Float>
-    public var shapes9: SIMD4<Float>
-    public var radii0: SIMD4<Float>    // x: radiusPt, y: sinA, z: cosA, w: jiggleScale
-    public var radii1: SIMD4<Float>
-    public var radii2: SIMD4<Float>
-    public var radii3: SIMD4<Float>
-    public var radii4: SIMD4<Float>
-    public var radii5: SIMD4<Float>
-    public var radii6: SIMD4<Float>
-    public var radii7: SIMD4<Float>
-    public var radii8: SIMD4<Float>
-    public var radii9: SIMD4<Float>
-    public var ripple0: SIMD4<Float>   // xy: centerPt, z: ageSeconds, w: amplitude
-    public var ripple1: SIMD4<Float>
-    public var ripple2: SIMD4<Float>
-    public var style: SIMD4<Float>     // x: lightMode, y: time, z: chromaStrength, w: shadowStrength
-
-    public static let empty = LiquidFieldUniformsGPU(
-        meta: .zero,
-        shapes0: .zero, shapes1: .zero, shapes2: .zero, shapes3: .zero, shapes4: .zero,
-        shapes5: .zero, shapes6: .zero, shapes7: .zero, shapes8: .zero, shapes9: .zero,
-        radii0: .zero, radii1: .zero, radii2: .zero, radii3: .zero, radii4: .zero,
-        radii5: .zero, radii6: .zero, radii7: .zero, radii8: .zero, radii9: .zero,
-        ripple0: .zero, ripple1: .zero, ripple2: .zero,
-        style: .zero
-    )
-}
 
 /// Optional homogeneous `1/w` 3D perspective & open-book V-fold camera transform applied on the GPU
 /// to selected render layers (e.g. `.baseChrome`), paired with exact closed-form CPU ray–plane
@@ -466,7 +372,7 @@ public struct BackdropConfig: Equatable, Sendable {
     public init() {}
 }
 
-@_spi(ZeroKitGPU) public struct CardInstanceGPU {
+@_spi(ZeroKitGPU) public struct TexturedQuadInstanceGPU {
     public var rect: SIMD4<Float>
     public var clipRect: SIMD4<Float>
     public var uvRect: SIMD4<Float>
@@ -670,8 +576,6 @@ public enum LabelAlignment: Sendable, Equatable {
     public var clipRect: SIMD4<Float>   // x, y, w, h in px
     public var flags: SIMD4<Float>      // x: isColorGlyph, y: isR8Mono, z: vibrancyMode
     public var xform: SIMD4<Float>      // pivotPx.xy, sinA, cosA (default 0,0,0,1)
-    public var cardTransform0: SIMD4<Float> // cardCenterPx.xy, tiltXRad, tiltYRad
-    public var cardTransform1: SIMD4<Float> // hoverScale, focalPx, 0, 0
 
     public init(
         rect: SIMD4<Float>,
@@ -682,9 +586,7 @@ public enum LabelAlignment: Sendable, Equatable {
         isR8Mono: Float,
         vibrancyMode: Float = 0,
         glyphHint: Float = 0,
-        xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1),
-        cardTransform0: SIMD4<Float> = .zero,
-        cardTransform1: SIMD4<Float> = .zero
+        xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)
     ) {
         self.rect = rect
         self.uvRect = uvRect
@@ -692,8 +594,6 @@ public enum LabelAlignment: Sendable, Equatable {
         self.clipRect = clipRect
         self.flags = SIMD4<Float>(isColorGlyph, isR8Mono, vibrancyMode, glyphHint)
         self.xform = xform
-        self.cardTransform0 = cardTransform0
-        self.cardTransform1 = cardTransform1
     }
 }
 
@@ -834,20 +734,20 @@ public enum RenderLayer: Int, CaseIterable, Sendable {
 /// to the next slice, preventing overlapping transitioning cards from bleeding glyphs across surfaces.
 @_spi(ZeroKitGPU) public struct OrderedDrawGroupSlice: Sendable {
     public let uiRange: Range<Int>
-    public let cardRange: Range<Int>
+    public let quadRange: Range<Int>
     public let glyphRanges: [Range<Int>]
     public let vibrantLighterRanges: [Range<Int>]
     public let vibrantDarkerRanges: [Range<Int>]
 
     public init(
         uiRange: Range<Int>,
-        cardRange: Range<Int>,
+        quadRange: Range<Int>,
         glyphRanges: [Range<Int>],
         vibrantLighterRanges: [Range<Int>],
         vibrantDarkerRanges: [Range<Int>]
     ) {
         self.uiRange = uiRange
-        self.cardRange = cardRange
+        self.quadRange = quadRange
         self.glyphRanges = glyphRanges
         self.vibrantLighterRanges = vibrantLighterRanges
         self.vibrantDarkerRanges = vibrantDarkerRanges
@@ -1186,25 +1086,31 @@ public enum TextureAlphaMode: Sendable, Equatable {
     case opaque
 }
 
-@_spi(ZeroKitGPU) public struct CardDrawCommand {
-    public let instance: CardInstanceGPU
+@_spi(ZeroKitGPU) public struct TexturedQuadDrawCommand {
+    public var instance: TexturedQuadInstanceGPU
     public let rgbaTexture: MTLTexture?
     public let videoYTexture: MTLTexture?
     public let videoCbCrTexture: MTLTexture?
     public let retainedRefs: [AnyObject]
+    public let customPipeline: CustomQuadPipeline?
+    public let fragmentUniforms: [UInt8]?
 
     public init(
-        instance: CardInstanceGPU,
+        instance: TexturedQuadInstanceGPU,
         rgbaTexture: MTLTexture? = nil,
         videoYTexture: MTLTexture? = nil,
         videoCbCrTexture: MTLTexture? = nil,
-        retainedRefs: [AnyObject] = []
+        retainedRefs: [AnyObject] = [],
+        customPipeline: CustomQuadPipeline? = nil,
+        fragmentUniforms: [UInt8]? = nil
     ) {
         self.instance = instance
         self.rgbaTexture = rgbaTexture
         self.videoYTexture = videoYTexture
         self.videoCbCrTexture = videoCbCrTexture
         self.retainedRefs = retainedRefs
+        self.customPipeline = customPipeline
+        self.fragmentUniforms = fragmentUniforms
     }
 }
 
@@ -1386,24 +1292,21 @@ public struct RenderScene {
     public var allowFastSolidUIPath: Bool
     public let backdropConfig: BackdropConfig
     @_spi(ZeroKitGPU) public let backdrop: BackdropUniformsGPU
-    public let aurora: AuroraBackgroundState
     public let clearColor: SIMD4<Float>
     @_spi(ZeroKitGPU) public private(set) var layerUI: [[UIInstanceGPU]]
     @_spi(ZeroKitGPU) public private(set) var layerUIVibrancy: [[GlyphVibrancy]]
-    @_spi(ZeroKitGPU) public private(set) var layerCards: [[CardDrawCommand]]
+    @_spi(ZeroKitGPU) public private(set) var layerQuads: [[TexturedQuadDrawCommand]]
     @_spi(ZeroKitGPU) public private(set) var layerGlyphs: [[[GlyphInstanceGPU]]]
     @_spi(ZeroKitGPU) public private(set) var layerVibrantLighterGlyphs: [[[GlyphInstanceGPU]]]
     @_spi(ZeroKitGPU) public private(set) var layerVibrantDarkerGlyphs: [[[GlyphInstanceGPU]]]
     @_spi(ZeroKitGPU) public private(set) var layerOrderedGroups: [[OrderedDrawGroupSlice]]
     public let cachedTotalUIInstances: Int
-    public let cachedTotalCards: Int
+    public let cachedTotalQuads: Int
     public let cachedTotalGlyphQuads: Int
     public let glassBandsPx: [SIMD4<Float>]
     public let cutouts: [BehindWindowCutout]
     public let scrollEdgePocket: ScrollEdgePocketConfig?
     @_spi(ZeroKitGPU) public let stage3D: StagePerspective3D
-    @_spi(ZeroKitGPU) public let liquidField: LiquidFieldUniformsGPU
-    @_spi(ZeroKitGPU) public let liquidFields: [LiquidFieldUniformsGPU]
     public let hitRegions: [HitRegion]
     public let axContainers: [AXContainer]
     public let scrollZones: [ScrollZone]
@@ -1520,7 +1423,7 @@ public struct RenderScene {
         let n = RenderLayer.allCases.count
         return layerUI.count == n &&
             layerUIVibrancy.count == n &&
-            layerCards.count == n &&
+            layerQuads.count == n &&
             layerGlyphs.count == n &&
             layerVibrantLighterGlyphs.count == n &&
             layerVibrantDarkerGlyphs.count == n &&
@@ -1528,7 +1431,7 @@ public struct RenderScene {
     }
 
     public var totalUIInstances: Int { cachedTotalUIInstances }
-    public var totalCards: Int { cachedTotalCards }
+    public var totalQuads: Int { cachedTotalQuads }
     public var totalGlyphQuads: Int { cachedTotalGlyphQuads }
 
     /// Releases transient GPU instance arrays once `Compositor.encode` has copied them to Metal ring
@@ -1537,7 +1440,7 @@ public struct RenderScene {
     public mutating func releaseGeometryStorage() {
         layerUI = []
         layerUIVibrancy = []
-        layerCards = []
+        layerQuads = []
         layerGlyphs = []
         layerVibrantLighterGlyphs = []
         layerVibrantDarkerGlyphs = []

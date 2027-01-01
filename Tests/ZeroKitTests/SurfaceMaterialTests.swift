@@ -712,7 +712,7 @@ private final class MaterialProbeController: ZeroKitPageController {
 
         let panelRect = CGRect(x: 40, y: 30, width: 240, height: 180)
         if wrapInRigidBody {
-            ctx.withRigidBody(offsetPt: CGPoint(x: 16, y: 12), pivotPt: CGPoint(x: 160, y: 120), angleRad: 0.05) {
+            ctx.withTransform(offsetPt: CGPoint(x: 16, y: 12), pivotPt: CGPoint(x: 160, y: 120), angleRad: 0.05) {
                 ctx.addMaterial(panelRect, radiusPt: 22, material: material, layer: .glassChrome)
             }
         } else {

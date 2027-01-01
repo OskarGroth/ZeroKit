@@ -1020,7 +1020,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         ZeroKitSignposts.endFrameBuild(
             buildSignpost,
             uiInstances: scene.totalUIInstances,
-            cards: scene.totalCards,
+            cards: scene.totalQuads,
             glyphQuads: scene.totalGlyphQuads
         )
 

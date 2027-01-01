@@ -23,34 +23,6 @@ extension RenderContext {
         }
     }
 
-    /// CPU mirror of `cardSurfaceVertex` projection so badges/labels ride in lockstep on 3D-tilted cards.
-    public static func projectCardLocalPoint(
-        localNorm: SIMD2<Float>,
-        cardRectPt: CGRect,
-        liftScale: Float,
-        hoverAmount: Float,
-        tiltNorm: SIMD2<Float>,
-        maxTiltRad: Float
-    ) -> CGPoint {
-        let halfW = Float(cardRectPt.width) * 0.5 * liftScale
-        let halfH = Float(cardRectPt.height) * 0.5 * liftScale
-        let localX = (localNorm.x * 2.0 - 1.0) * halfW
-        let localY = (localNorm.y * 2.0 - 1.0) * halfH
-
-        let tiltX = -tiltNorm.y * maxTiltRad * hoverAmount
-        let tiltY =  tiltNorm.x * maxTiltRad * hoverAmount
-
-        let cy = cosf(tiltY), sy = sinf(tiltY)
-        var p3 = SIMD3<Float>(localX * cy, localY, -localX * sy)
-        let cx = cosf(tiltX), sx = sinf(tiltX)
-        p3 = SIMD3<Float>(p3.x, p3.y * cx - p3.z * sx, p3.y * sx + p3.z * cx)
-
-        let focal = max(max(halfW, halfH) * 5.2, 900.0)
-        let clipW = max(focal - p3.z, 200.0) / focal
-        let cxPt = Float(cardRectPt.midX) + p3.x / clipW
-        let cyPt = Float(cardRectPt.midY) + p3.y / clipW
-        return CGPoint(x: CGFloat(cxPt), y: CGFloat(cyPt))
-    }
 
     // MARK: - Analytical GPU Vector Paths, Polylines, Beziers, Arcs & Sparklines (Mode 11)
 

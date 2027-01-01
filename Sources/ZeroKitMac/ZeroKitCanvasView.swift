@@ -2104,7 +2104,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         ZeroKitSignposts.endFrameBuild(
             buildSignpost,
             uiInstances: scene.totalUIInstances,
-            cards: scene.totalCards,
+            cards: scene.totalQuads,
             glyphQuads: scene.totalGlyphQuads
         )
         lastSceneBuildMs = (CACurrentMediaTime() - tBuild0) * 1000.0

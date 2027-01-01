@@ -586,6 +586,23 @@ extension ZeroKitCLI {
         }
     }
 
+    /// Loads a copy-and-own component or block source file for copying into an external app target.
+    /// Components stored inside `Sources/ZeroKitUI/` cannot `import ZeroKitUI` in-tree, so when copied
+    /// into an external app module we inject `import ZeroKitUI` right after `import ZeroKitCore`.
+    static func loadCopiedBlueprintPayload(from url: URL) throws -> Data {
+        let raw = try Data(contentsOf: url)
+        guard url.pathExtension == "swift",
+              let text = String(data: raw, encoding: .utf8),
+              text.contains("import ZeroKitCore"),
+              !text.contains("import ZeroKitUI"),
+              let range = text.range(of: "import ZeroKitCore\n") else {
+            return raw
+        }
+        var rewritten = text
+        rewritten.insert(contentsOf: "import ZeroKitUI\n", at: range.upperBound)
+        return Data(rewritten.utf8)
+    }
+
     static func copyBlueprintFile(src: URL, toDir destDir: URL, force: Bool) -> Int32 {
         if let err = preflightBlueprintCopy(src: src, toDir: destDir, force: force) {
             fputs("\(err)\n", stderr)
@@ -618,7 +635,7 @@ extension ZeroKitCLI {
         do {
             try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
             let dst = destDir.appendingPathComponent(src.lastPathComponent)
-            let payload = try Data(contentsOf: src)
+            let payload = try loadCopiedBlueprintPayload(from: src)
             // Write replacement FIRST so a failed write never deletes the user's original legacy file.
             try writeFileNoFollow(payload, to: dst, force: force)
             if !legacyCheck.regularFiles.isEmpty {
@@ -633,7 +650,7 @@ extension ZeroKitCLI {
                 if FileManager.default.fileExists(atPath: compDst.path) && !force {
                     continue
                 }
-                let compPayload = try Data(contentsOf: comp)
+                let compPayload = try loadCopiedBlueprintPayload(from: comp)
                 try writeFileNoFollow(compPayload, to: compDst, force: force)
                 print("Added companion \(comp.lastPathComponent) -> \(compDst.path)")
             }
@@ -749,7 +766,7 @@ extension ZeroKitCLI {
                     fputs("Legacy file conflict: \(names) would duplicate typealias in \(comp.meta.filename). Remove the legacy file or pass --force to migrate cleanly.\n", stderr)
                     return 1
                 }
-                guard let data = try? Data(contentsOf: comp.url) else {
+                guard let data = try? loadCopiedBlueprintPayload(from: comp.url) else {
                     fputs("Failed to read source component \(comp.meta.filename)\n", stderr)
                     return 1
                 }
@@ -772,7 +789,7 @@ extension ZeroKitCLI {
                         fputs("\(err)\n", stderr)
                         return 1
                     }
-                    guard let compData = try? Data(contentsOf: companion) else {
+                    guard let compData = try? loadCopiedBlueprintPayload(from: companion) else {
                         fputs("Failed to read companion source \(companion.lastPathComponent)\n", stderr)
                         return 1
                     }
@@ -805,7 +822,7 @@ extension ZeroKitCLI {
                     fputs("Legacy file conflict: \(names) would duplicate symbols in \(bp.meta.filename). Remove the legacy file or pass --force to migrate cleanly.\n", stderr)
                     return 1
                 }
-                guard let data = try? Data(contentsOf: bp.url) else {
+                guard let data = try? loadCopiedBlueprintPayload(from: bp.url) else {
                     fputs("Failed to read source block \(bp.meta.filename)\n", stderr)
                     return 1
                 }
@@ -828,7 +845,7 @@ extension ZeroKitCLI {
                         fputs("\(err)\n", stderr)
                         return 1
                     }
-                    guard let compData = try? Data(contentsOf: comp) else {
+                    guard let compData = try? loadCopiedBlueprintPayload(from: comp) else {
                         fputs("Failed to read companion source \(comp.lastPathComponent)\n", stderr)
                         return 1
                     }

@@ -386,7 +386,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         fB.addCapsule(CGRect(x: 280, y: 70, width: 100, height: 50))
         fB.draw(into: ctx, layer: .glassChrome)
         let dualScene = ctx.finishScene()
-        XCTAssertEqual(dualScene.liquidFields.count, 2)
+        XCTAssertEqual(dualScene.layerQuads[RenderLayer.glassChrome.rawValue].count, 2)
         let (dualImg, _) = try comp.encodeOffscreen(scene: dualScene)
         XCTAssertEqual(dualImg.width, 800)
 
@@ -1990,7 +1990,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         )
 
         // Rigid-body translated & 90°-rotated triangle: local (0,-20),(20,20),(-20,20) around (0,0), shifted to (240, 55), rotated +90°
-        gpuCtx.withRigidBody(offsetPt: CGPoint(x: 240, y: 55), pivotPt: .zero, angleRad: Float.pi * 0.5) {
+        gpuCtx.withTransform(offsetPt: CGPoint(x: 240, y: 55), pivotPt: .zero, angleRad: Float.pi * 0.5) {
             gpuCtx.addTriangle(
                 CGPoint(x: 0, y: -20),
                 CGPoint(x: 20, y: 20),
@@ -2291,11 +2291,11 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         field.addCapsule(pillRect, radiusPt: 22)
         field.draw(into: ctx)
         let scene = ctx.finishScene()
-        let glassInstances = scene.layerUI[RenderLayer.glassChrome.rawValue]
-        let mode10 = try XCTUnwrap(glassInstances.first(where: { Int($0.params0.z.rounded()) == 10 }))
-        let quadBottomY = CGFloat(mode10.rect.y + mode10.rect.w)
+        let glassQuads = scene.layerQuads[RenderLayer.glassChrome.rawValue]
+        let liquidCmd = try XCTUnwrap(glassQuads.first(where: { $0.customPipeline === ZeroKitUIPipelines.liquidField }))
+        let quadBottomY = CGFloat(liquidCmd.instance.rect.y + liquidCmd.instance.rect.w)
         let bottomPad = quadBottomY - pillRect.maxY
-        XCTAssertGreaterThanOrEqual(bottomPad, 40.0, "Mode 10 auto-bounds must pad >= 40pt below shape for unclipped drop shadow (got \(bottomPad))")
+        XCTAssertGreaterThanOrEqual(bottomPad, 40.0, "LiquidField auto-bounds must pad >= 40pt below shape for unclipped drop shadow (got \(bottomPad))")
 
         // 2. Verify Lab7 Vector & EDR registers BOTH Field #1 and Field #2 hit regions and responds to clicks
         let lab = BeyondCoreAnimationLab()
@@ -2890,9 +2890,9 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             ctx.addCard(CGRect(x: 200, y: 10, width: 80, height: 60), radiusPt: 8, tint: SIMD4<Float>(0, 0, 1, 1), layer: .promotedCard)
         }
         let layerScene = ctx.finishScene()
-        XCTAssertEqual(layerScene.layerCards[RenderLayer.cards.rawValue].count, 1, "Default addCard must emit into .cards")
-        XCTAssertEqual(layerScene.layerCards[RenderLayer.overlay.rawValue].count, 1, "addCard inside withLayer(.overlay) must emit into .overlay")
-        XCTAssertEqual(layerScene.layerCards[RenderLayer.promotedCard.rawValue].count, 1, "Explicit layer: on addCard must still override activeLayer")
+        XCTAssertEqual(layerScene.layerQuads[RenderLayer.cards.rawValue].count, 1, "Default addCard must emit into .cards")
+        XCTAssertEqual(layerScene.layerQuads[RenderLayer.overlay.rawValue].count, 1, "addCard inside withLayer(.overlay) must emit into .overlay")
+        XCTAssertEqual(layerScene.layerQuads[RenderLayer.promotedCard.rawValue].count, 1, "Explicit layer: on addCard must still override activeLayer")
 
         // 2. Scoped withClip(_:) + withOpacity(_:) + withSubCanvas alignment
         ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
@@ -2933,28 +2933,28 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(clipOpScene.hitTest(pointPt: CGPoint(x: 60, y: 50))?.id, "clipped_hit")
         XCTAssertNil(clipOpScene.hitTest(pointPt: CGPoint(x: 30, y: 30)), "Point outside intersected clip must not hit")
         XCTAssertEqual(clipOpScene.layerUI[RenderLayer.overlay.rawValue].first?.params0.w ?? -1, 0.25, accuracy: 1e-4)
-        XCTAssertEqual(clipOpScene.layerCards[RenderLayer.overlay.rawValue].first?.instance.params0.w ?? -1, 0.25, accuracy: 1e-4)
+        XCTAssertEqual(clipOpScene.layerQuads[RenderLayer.overlay.rawValue].first?.instance.params0.w ?? -1, 0.25, accuracy: 1e-4)
         XCTAssertEqual(clipOpScene.layerUI[RenderLayer.shellOverlay.rawValue].count, 0, "withOpacity(0) must skip emitting UI instances")
         XCTAssertTrue(clipOpScene.glassBandsPx.isEmpty, "withOpacity(0) must not emit glass blur bands")
 
-        // 3. GPU-verified withRigidBody(scale:) + nested scale + outer withClip + scale==0 pruning
+        // 3. GPU-verified withTransform(scale:) + nested scale + outer withClip + scale==0 pruning
         let pivot = CGPoint(x: 200, y: 150)
         ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
         ctx.skipDefaultBackdrop = true
         ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
         ctx.withClip(CGRect(x: 185, y: 100, width: 100, height: 100)) {
-            ctx.withRigidBody(pivotPt: pivot, scale: 0.5) {
+            ctx.withTransform(pivotPt: pivot, scale: 0.5) {
                 // Original 100x100 centered at (200,150) -> scaled 50x50 covering x:[175..225], y:[125..175]
                 // Clipped by outer screen clip x:[185..285] -> visible x:[185..225], y:[125..175]
                 ctx.addRect(CGRect(x: 150, y: 100, width: 100, height: 100), fill: SIMD4<Float>(1, 0, 0, 1), layer: .baseChrome)
                 ctx.registerHit(HitRegion(id: "scaled_btn", rectPt: CGRect(x: 150, y: 100, width: 100, height: 100), zOrder: 10))
-                ctx.withRigidBody(pivotPt: pivot, scale: 0.5) {
+                ctx.withTransform(pivotPt: pivot, scale: 0.5) {
                     // Nested 0.5 * 0.5 = 0.25 -> 25x25 covering x:[187.5..212.5]
                     ctx.registerHit(HitRegion(id: "nested_scaled_btn", rectPt: CGRect(x: 150, y: 100, width: 100, height: 100), zOrder: 20))
                 }
             }
         }
-        ctx.withRigidBody(pivotPt: pivot, scale: 0.0) {
+        ctx.withTransform(pivotPt: pivot, scale: 0.0) {
             ctx.addRect(CGRect(x: 10, y: 10, width: 40, height: 40), fill: SIMD4<Float>(0, 1, 0, 1), layer: .cards)
             ctx.registerHit(HitRegion(id: "zero_scaled_btn", rectPt: CGRect(x: 10, y: 10, width: 40, height: 40), zOrder: 30))
         }
@@ -3063,15 +3063,15 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
         ctx.skipDefaultBackdrop = true
         ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
-        ctx.withRigidBody(pivotPt: pivot, angleRad: Float.pi * 0.5) {
+        ctx.withTransform(pivotPt: pivot, angleRad: Float.pi * 0.5) {
             ctx.withClip(CGRect(x: 200, y: 100, width: 50, height: 100)) {
                 ctx.addRect(CGRect(x: 150, y: 100, width: 100, height: 100), fill: SIMD4<Float>(0, 0.9, 1, 1), layer: .baseChrome)
                 ctx.registerHit(HitRegion(id: "rot_clipped_hit", rectPt: CGRect(x: 150, y: 100, width: 100, height: 100), zOrder: 10))
             }
         }
         // P1.4: Nested small scales 0.02 * 0.02 = 0.0004 must collapse, NEVER resurrect to 1.0!
-        ctx.withRigidBody(pivotPt: pivot, scale: 0.02) {
-            ctx.withRigidBody(pivotPt: pivot, scale: 0.02) {
+        ctx.withTransform(pivotPt: pivot, scale: 0.02) {
+            ctx.withTransform(pivotPt: pivot, scale: 0.02) {
                 ctx.registerHit(HitRegion(id: "tiny_nested_hit", rectPt: CGRect(x: 100, y: 50, width: 200, height: 200), zOrder: 50))
             }
         }
@@ -3096,7 +3096,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         // P1.5: addLiquidField must include subCanvasOffsetPt + withRigidBody shift
         ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
         ctx.withSubCanvas(offsetPt: CGPoint(x: 50, y: 20)) {
-            ctx.withRigidBody(offsetPt: CGPoint(x: 10, y: 5), pivotPt: .zero) {
+            ctx.withTransform(offsetPt: CGPoint(x: 10, y: 5), pivotPt: .zero) {
                 ctx.addLiquidField(
                     boundsPt: CGRect(x: 0, y: 0, width: 120, height: 60),
                     shapes: [
@@ -3107,9 +3107,10 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             }
         }
         let metaScene = ctx.finishScene()
-        let lf = try XCTUnwrap(metaScene.liquidFields.first)
-        XCTAssertEqual(lf.shapes0.x, 80, accuracy: 0.5, "LiquidField shape0 center must include subCanvasOffset + rigidBody offset (20+50+10=80)")
-        XCTAssertEqual(lf.shapes0.y, 45, accuracy: 0.5, "LiquidField shape0 center Y must include subCanvasOffset + rigidBody offset (20+20+5=45)")
+        let lfCmd = try XCTUnwrap(metaScene.layerQuads[RenderLayer.glassChrome.rawValue].first)
+        // Bounds origin (0,0) shifted by subCanvasOffset (50,20) + withTransform (10,5) = (60,25), with rect-local shape0 at (20,20) -> world (80,45)!
+        XCTAssertEqual(lfCmd.instance.rect.x, 60, accuracy: 0.5, "LiquidField quad origin X must include subCanvasOffset + withTransform offset (0+50+10=60)")
+        XCTAssertEqual(lfCmd.instance.rect.y, 25, accuracy: 0.5, "LiquidField quad origin Y must include subCanvasOffset + withTransform offset (0+20+5=25)")
 
         // P2.8: Timestamp 0.0 validity + clearInteractiveControlClick resets guard
         cv.recordInteractiveControlClick(at: CGPoint(x: 30, y: 15), timestamp: 0.0)
@@ -3411,7 +3412,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             ctx.addCard(CGRect(x: 30, y: 30, width: 200, height: 130), radiusPt: 0, rgbaTexture: orangeCardTex)
         }
         // Collapsed rigid body inside .menuOverlay must prune cleanly without corrupting ordered groups
-        ctx.withRigidBody(pivotPt: CGPoint(x: 100, y: 100), scale: 0.0) {
+        ctx.withTransform(pivotPt: CGPoint(x: 100, y: 100), scale: 0.0) {
             ctx.withOrderedGroup(layer: .menuOverlay) {
                 ctx.addRect(CGRect(x: 30, y: 30, width: 200, height: 130), fill: SIMD4<Float>(1, 0, 1, 1))
             }
@@ -3475,18 +3476,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         released.releaseGeometryStorage()
         XCTAssertThrowsError(try compositor.encodeOffscreen(scene: released))
 
-        // Wave 17b: withCardTransform focalPx parity (5.2 / 900.0 + maxTiltRad 0.085),
-        // HeroTransition reverseInPlace / recatchForward, addCard skipMediaFade + clock-epoch guard + tint.w,
+        // Wave 17b: HeroTransition reverseInPlace / recatchForward, addCard skipMediaFade + clock-epoch guard + tint.w,
         // and ZeroKitBackdropBlurView live-resize lifecycle.
-        ctx.beginFrame(viewportPt: CGSize(width: 400, height: 300), scale: 2.0, isLightMode: false)
-        var capturedFocal: Float = 0
-        var capturedTiltX: Float = 0
-        ctx.withCardTransform(inCardRect: CGRect(x: 50, y: 50, width: 100, height: 80), hoverAmount: 1.0, tiltNorm: SIMD2<Float>(0, -1)) {
-            capturedFocal = ctx.activeCardTransform?.focalPx ?? 0
-            capturedTiltX = ctx.activeCardTransform?.tiltX ?? 0
-        }
-        XCTAssertEqual(capturedFocal, 1800.0, accuracy: 0.01, "withCardTransform focalPx must match cardSurfaceVertex max(5.2 * halfMax, 900 * scale)")
-        XCTAssertEqual(capturedTiltX, 0.085, accuracy: 0.0001, "withCardTransform default maxTiltRad must match addCard (0.085)")
 
         // reverseInPlace & recatchForward on HeroTransition
         hero.reset()

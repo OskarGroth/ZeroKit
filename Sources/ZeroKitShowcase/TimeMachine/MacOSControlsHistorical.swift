@@ -1350,7 +1350,7 @@ extension RenderContext {
         addSoftShadow(topR.insetBy(dx: 0.5, dy: 0), radiusPt: 3.5, sigmaPt: 2.0, offsetYPt: 1.4, color: SIMD4<Float>(0, 0, 0, 0.28), clipPt: clipPt, layer: layer)
 
         // Outer border silhouette (seamless fused shield + downward pointer!)
-        withRigidBody(offsetPt: .zero, pivotPt: CGPoint(x: centerX, y: tipCenterY), angleRad: .pi * 0.25) {
+        withTransform(offsetPt: .zero, pivotPt: CGPoint(x: centerX, y: tipCenterY), angleRad: .pi * 0.25) {
             addRect(tipR, radiusPt: 1.4, fill: borderCol, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
         }
         addRect(topR, radiusPt: 3.2, fill: borderCol, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
@@ -1359,7 +1359,7 @@ extension RenderContext {
         let inTipSize = tipSize - 1.8
         let inTipR = CGRect(x: centerX - inTipSize * 0.5, y: tipCenterY - inTipSize * 0.5, width: inTipSize, height: inTipSize)
         let inTopR = CGRect(x: topR.minX + 0.9, y: topR.minY + 0.9, width: topR.width - 1.8, height: topR.height - 1.1)
-        withRigidBody(offsetPt: .zero, pivotPt: CGPoint(x: centerX, y: tipCenterY), angleRad: .pi * 0.25) {
+        withTransform(offsetPt: .zero, pivotPt: CGPoint(x: centerX, y: tipCenterY), angleRad: .pi * 0.25) {
             addRect(inTipR, radiusPt: 1.0, fill: fillBot, fillBottom: fillBot, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
         }
         addRect(inTopR, radiusPt: 2.4, fill: fillTop, fillBottom: fillBot, clipPt: clipPt, layer: layer, bypassStyleTransform: true)

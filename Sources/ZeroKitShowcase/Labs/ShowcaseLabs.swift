@@ -2198,7 +2198,7 @@ public final class ShowcaseController: ZeroKitPageController {
             ctx.addSoftShadow(deckRect, radiusPt: 24, sigmaPt: 24, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.12 : 0.18), layer: glassLabMode == .desktop ? .cardOverlays : .glassChrome)
         }
         if glassLabMode == .desktop {
-            ctx.addBehindWindowCutout(deckRect, radiusPt: 24, opacity: 1.0)
+            ctx.addAlphaCutout(deckRect, radiusPt: 24, opacity: 1.0)
             let cutoutIsLight = ctx.palette.isLight
             ctx.addRect(
                 deckRect.insetBy(dx: -0.5, dy: -0.5),
@@ -2431,7 +2431,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
             ctx.addRect(stage, radiusPt: 22, fill: .zero, border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .glassChrome)
         } else {
-            ctx.addBehindWindowCutout(stage, radiusPt: 22, opacity: 1.0)
+            ctx.addAlphaCutout(stage, radiusPt: 22, opacity: 1.0)
             ctx.addRect(
                 stage,
                 radiusPt: 22,

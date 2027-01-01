@@ -425,7 +425,7 @@ public enum ZeroKitAgentInspect {
         _ = res.uiPipeline
         _ = res.uiSolidPipeline
         _ = res.glyphPipeline
-        _ = res.cardPipeline
+        _ = res.texturedQuadPipeline
         _ = res.blitPipeline
         _ = res.appleBlurCopyPipeline
         _ = res.appleBlurDownsamplePipeline

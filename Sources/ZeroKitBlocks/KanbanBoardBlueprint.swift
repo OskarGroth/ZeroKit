@@ -831,7 +831,7 @@ public final class KanbanBoardBlueprint {
 
                 if abs(cardScale - 1.0) > 0.002 || cardAlpha < 0.995 {
                     ctx.withOpacity(cardAlpha) {
-                        ctx.withRigidBody(offsetPt: .zero, pivotPt: CGPoint(x: cr.midX, y: cr.midY), angleRad: 0, scale: cardScale) {
+                        ctx.withTransform(offsetPt: .zero, pivotPt: CGPoint(x: cr.midX, y: cr.midY), angleRad: 0, scale: cardScale) {
                             drawBody()
                         }
                     }
@@ -857,7 +857,7 @@ public final class KanbanBoardBlueprint {
             let pivot = CGPoint(x: cr.midX, y: cr.midY)
 
             ctx.withOrderedGroup(layer: .overlay) {
-                ctx.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: m.tiltRad.value, scale: cardScale) {
+                ctx.withTransform(offsetPt: .zero, pivotPt: pivot, angleRad: m.tiltRad.value, scale: cardScale) {
                     if lift > 0.02 {
                         let shadAlpha = (pal.isLight ? 0.24 : 0.48) * lift
                         ctx.addSoftShadow(cr, radiusPt: r, sigmaPt: 4 + 18 * lift, offsetYPt: 2 + 10 * lift, color: SIMD4(0, 0, 0, shadAlpha), clipPt: boundsPt, layer: .overlay)
@@ -907,7 +907,7 @@ public final class KanbanBoardBlueprint {
             let pivot = CGPoint(x: floatRect.midX, y: floatRect.midY)
 
             ctx.withOrderedGroup(layer: .overlay) {
-                ctx.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: tilt, scale: scale) {
+                ctx.withTransform(offsetPt: .zero, pivotPt: pivot, angleRad: tilt, scale: scale) {
                     ctx.addSoftShadow(floatRect, radiusPt: r, sigmaPt: 6 + 16 * lift, offsetYPt: 3 + 9 * lift, color: SIMD4(0, 0, 0, (pal.isLight ? 0.24 : 0.50) * max(0.35, lift)), occluderOpaque: true, layer: .overlay)
                     ctx.addLiquidGlass(floatRect, radiusPt: r, border: pal.accent, borderWidthPt: 1.25, strength: ctx.themeGlassStrength(1.0), layer: .overlay)
                     self.drawCardContents(snap, in: floatRect, clipPt: floatRect, ctx: ctx, layer: .overlay, isOnGlass: true)

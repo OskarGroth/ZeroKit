@@ -6,7 +6,7 @@ public extension SurfaceMaterial {
     // MARK: - Calibrated Optical Presets (CoreUI / Control Center / Liquid Glass)
 
     /// Airy minimal backdrop frost (`blur 14pt`, subtle specular hairline).
-    public static func ultraThin(isLight: Bool = false) -> SurfaceMaterial {
+    static func ultraThin(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 14, saturation: 1.55, brightness: 0.04, refraction: 0, noiseGrain: 0.008,
@@ -30,7 +30,7 @@ public extension SurfaceMaterial {
     }
 
     /// Lightweight translucent chrome (`blur 22pt`, clean vibrancy).
-    public static func thin(isLight: Bool = false) -> SurfaceMaterial {
+    static func thin(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 22, saturation: 1.70, brightness: 0.05, refraction: 0, noiseGrain: 0.009,
@@ -54,7 +54,7 @@ public extension SurfaceMaterial {
     }
 
     /// Balanced macOS panel / inspector acrylic (`blur 30pt`, CoreUI two-stage luminosity + tint).
-    public static func regular(isLight: Bool = false) -> SurfaceMaterial {
+    static func regular(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 30, saturation: 1.85, brightness: 0.06, refraction: 0, noiseGrain: 0.010,
@@ -78,7 +78,7 @@ public extension SurfaceMaterial {
     }
 
     /// High-legibility dense acrylic (`blur 40pt`, ideal for dense text or data sheets).
-    public static func thick(isLight: Bool = false) -> SurfaceMaterial {
+    static func thick(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 40, saturation: 2.0, brightness: 0.07, refraction: 0, noiseGrain: 0.010,
@@ -102,7 +102,7 @@ public extension SurfaceMaterial {
     }
 
     /// Floating macOS sidebar surface (`blur 28pt`, `sat 1.9`, calibrated desktop vibrancy).
-    public static func sidebar(isLight: Bool = false) -> SurfaceMaterial {
+    static func sidebar(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 28, saturation: 1.90, brightness: 0.05, refraction: 0, noiseGrain: 0.009,
@@ -126,7 +126,7 @@ public extension SurfaceMaterial {
     }
 
     /// Floating popover / tooltip container (`blur 32pt`, crisp edge rim separation).
-    public static func popover(isLight: Bool = false) -> SurfaceMaterial {
+    static func popover(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 32, saturation: 1.85, brightness: 0.05, refraction: 0.12, noiseGrain: 0.010,
@@ -150,7 +150,7 @@ public extension SurfaceMaterial {
     }
 
     /// Context / pull-down menu surface (`blur 26pt`, high contrast & fast legibility).
-    public static func menu(isLight: Bool = false) -> SurfaceMaterial {
+    static func menu(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 26, saturation: 1.90, brightness: 0.06, refraction: 0.08, noiseGrain: 0.009,
@@ -174,7 +174,7 @@ public extension SurfaceMaterial {
     }
 
     /// Deep smoky Spotlight / HUD panel (`blur 34pt`, crisp specular inner rim).
-    public static func hudWindow(isLight: Bool = false) -> SurfaceMaterial {
+    static func hudWindow(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 34, saturation: 1.80, brightness: 0.04, refraction: 0.10, noiseGrain: 0.012,
@@ -198,7 +198,7 @@ public extension SurfaceMaterial {
     }
 
     /// macOS Control Center outer shell (`blur 36pt`, `sat 1.95`, two-stage luminosity lift, dual `RimLayer`).
-    public static func controlCenter(isLight: Bool = false) -> SurfaceMaterial {
+    static func controlCenter(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 36, saturation: 1.95, brightness: 0.06, refraction: 0.16, noiseGrain: 0.013,
@@ -222,7 +222,7 @@ public extension SurfaceMaterial {
     }
 
     /// Nested Control Center module tile designed to sit *inside* `.controlCenter(isLight:)` with crisp dual-rim separation.
-    public static func controlCenterNested(isLight: Bool = false) -> SurfaceMaterial {
+    static func controlCenterNested(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 18, saturation: 1.60, brightness: 0.08, refraction: 0.08, noiseGrain: 0.008,
@@ -246,7 +246,7 @@ public extension SurfaceMaterial {
     }
 
     /// Hybrid Liquid Glass lens (`blur 16pt`, active edge refraction `0.72`, high specular inner rim).
-    public static func liquidGlass(isLight: Bool = false) -> SurfaceMaterial {
+    static func liquidGlass(isLight: Bool = false) -> SurfaceMaterial {
         if isLight {
             return SurfaceMaterial(
                 blurRadiusPt: 16, saturation: 1.55, brightness: 0.06, refraction: 0.72, noiseGrain: 0.006,

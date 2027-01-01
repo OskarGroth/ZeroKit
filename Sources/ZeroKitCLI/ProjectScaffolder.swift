@@ -340,13 +340,13 @@ extension ZeroKitCLI {
             }
             stagedLegacyFilesToRemove = legacyCheck.regularFiles
             do {
-                stagedBlueprintData = try Data(contentsOf: bp.url)
+                stagedBlueprintData = try loadCopiedBlueprintPayload(from: bp.url)
                 for comp in companionSources(forBlueprintName: bp.name) {
                     if let err = preflightBlueprintCopy(src: comp, toDir: bpDir, force: force) {
                         fputs("\(err)\n", stderr)
                         return 1
                     }
-                    stagedCompanions.append((comp, try Data(contentsOf: comp)))
+                    stagedCompanions.append((comp, try loadCopiedBlueprintPayload(from: comp)))
                 }
             } catch {
                 fputs("Failed to read source blueprint: \(error.localizedDescription)\n", stderr)
@@ -359,7 +359,7 @@ extension ZeroKitCLI {
                 return 1
             }
             do {
-                stagedStarterButtonData = try Data(contentsOf: btnAtom.url)
+                stagedStarterButtonData = try loadCopiedBlueprintPayload(from: btnAtom.url)
             } catch {
                 fputs("Failed to read starter ButtonAtom: \(error.localizedDescription)\n", stderr)
                 return 1
@@ -430,7 +430,8 @@ extension ZeroKitCLI {
                         .target(
                             name: \(swiftStringLiteral("\(appName)Core")),
                             dependencies: [
-                                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity)))
+                                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitUI", package: \(swiftStringLiteral(zkPackageIdentity)))
                             ]
                         )
                 """)
@@ -442,6 +443,7 @@ extension ZeroKitCLI {
                             name: \(swiftStringLiteral(appName)),
                             dependencies: [
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitUI", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitMac", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitAutomation", package: \(swiftStringLiteral(zkPackageIdentity)))
                             ]
@@ -455,6 +457,7 @@ extension ZeroKitCLI {
                             name: \(swiftStringLiteral("\(appName)IOS")),
                             dependencies: [
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitUI", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitIOS", package: \(swiftStringLiteral(zkPackageIdentity)), condition: .when(platforms: [.iOS]))
                             ]
                         )
@@ -468,6 +471,7 @@ extension ZeroKitCLI {
                             dependencies: [
                                 \(swiftStringLiteral("\(appName)IOS")),
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitUI", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitIOS", package: \(swiftStringLiteral(zkPackageIdentity)), condition: .when(platforms: [.iOS]))
                             ]
                         )
@@ -481,6 +485,7 @@ extension ZeroKitCLI {
                             dependencies: [
                                 \(swiftStringLiteral(appName)),
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitUI", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitAutomation", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitTestKit", package: \(swiftStringLiteral(zkPackageIdentity)))
                             ]
@@ -1198,6 +1203,7 @@ extension ZeroKitCLI {
                 mainSwift = """
                 import AppKit
                 \(coreImport)import ZeroKitCore
+                import ZeroKitUI
                 import ZeroKitMac
                 import ZeroKitAutomation
                 import simd
@@ -1279,6 +1285,7 @@ extension ZeroKitCLI {
                 mainSwift = """
             import AppKit
             \(coreImport)import ZeroKitCore
+            import ZeroKitUI
             import ZeroKitMac
             import ZeroKitAutomation
             import simd
@@ -1345,6 +1352,7 @@ extension ZeroKitCLI {
             import CoreGraphics
             import Foundation
             import ZeroKitCore
+            import ZeroKitUI
             import simd
 
             /// Pure-`ZeroKitCore` shared scene module compiled on both macOS and iOS (zero AppKit/UIKit/SwiftUI).
@@ -1631,6 +1639,7 @@ extension ZeroKitCLI {
             #if canImport(UIKit)
             import UIKit
             \(coreImport)import ZeroKitCore
+            import ZeroKitUI
             import ZeroKitIOS
             import simd
 
