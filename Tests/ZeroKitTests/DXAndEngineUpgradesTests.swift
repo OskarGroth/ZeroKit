@@ -1664,7 +1664,8 @@ final class DXAndEngineUpgradesTests: XCTestCase {
             libraryProvider: { _ in lib }
         )
 
-        var bigLUT = [SIMD4<Float>](repeating: SIMD4<Float>(1, 1, 1, 1), count: 384) // 6,144 B > 4,096 B!
+        var bigLUT = [SIMD4<Float>](repeating: SIMD4<Float>(0, 0, 0, 1), count: 384) // 6,144 B > 4,096 B!
+        bigLUT[300] = SIMD4<Float>(1, 0, 0, 1) // Non-identity red channel mask proves probe drew AND read >4096 B buffer!
         let lutBytes = bigLUT.withUnsafeMutableBytes { Array($0) }
         XCTAssertGreaterThan(lutBytes.count, 4096)
 
@@ -1698,13 +1699,20 @@ final class DXAndEngineUpgradesTests: XCTestCase {
                 cg.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
             }
         }
-        // Adjacent columns x=60 (white stripe) and x=61 (black gap) at y=180 must preserve full-res contrast!
-        let whiteR = Int(rgba[(180 * w + 60) * 4])
+        // Adjacent columns x=60 (white stripe -> red via bigLUT[300]) and x=61 (black gap) at y=180 must preserve
+        // BOTH full-resolution contrast AND the non-identity red LUT tint from >4,096 B buffer!
+        let whiteOff = (180 * w + 60) * 4
+        let whiteR = Int(rgba[whiteOff])
+        let whiteG = Int(rgba[whiteOff + 1])
+        let whiteB = Int(rgba[whiteOff + 2])
         let blackR = Int(rgba[(180 * w + 61) * 4])
-        XCTAssertGreaterThan(whiteR - blackR, 180, "Layer 3 requestsSharpSceneTexture under .afterGlassChrome pocket must receive sharp full-res sceneTex (got white=\(whiteR), black=\(blackR))")
+        XCTAssertGreaterThan(whiteR - blackR, 180, "Layer 3 requestsSharpSceneTexture under .afterGlassChrome pocket must receive sharp full-res sceneTex (got whiteR=\(whiteR), blackR=\(blackR))")
+        XCTAssertLessThan(whiteG, 25, "Probe quad must apply non-identity bigLUT[300] (>4096 B buffer) to suppress G channel (got G=\(whiteG))")
+        XCTAssertLessThan(whiteB, 25, "Probe quad must apply non-identity bigLUT[300] (>4096 B buffer) to suppress B channel (got B=\(whiteB))")
 
         // Verify GlassEffectContainer.drawMorph preserves tint, themeGlassStrength, and sharp-scene request for clear morphs!
         let mCtx = RenderContext(atlas: pool.atlas)
+        mCtx.theme = Theme(id: "custom-glass", displayName: "Custom Glass", glassStrength: 0.65)
         mCtx.beginFrame(viewportPt: CGSize(width: 240, height: 120), scale: 2.0, isLightMode: false, time: 0)
         let customTint = SIMD4<Float>(0.2, 0.5, 0.9, 0.08)
         GlassEffectContainer.drawMorph(
@@ -1718,6 +1726,7 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         let morphQuad = try XCTUnwrap(mScene.layerQuads[RenderLayer.glassChrome.rawValue].first)
         XCTAssertEqual(morphQuad.instance.tintColor.x, customTint.x, accuracy: 1e-4)
         XCTAssertEqual(morphQuad.instance.tintColor.w, customTint.w, accuracy: 1e-4)
+        XCTAssertEqual(morphQuad.instance.params1.y, 0.65, accuracy: 1e-4, "GlassEffectContainer.drawMorph must honor theme.glassStrengthScale")
         XCTAssertTrue(morphQuad.requestsSharpSceneTexture, "Clear morph (tint.w < 0.125) must request sharp scene texture")
     }
 }

@@ -116,7 +116,8 @@ public final class Compositor {
     }
 
     /// Exact Metal `allocatedSize` sum of all live compositor-owned offscreen targets
-    /// (`sceneTex`, `depthTex`, `glassMipTex`, `cachedOffscreenDstTex`). Drops to `0` after `releaseOffscreenTargets()`.
+    /// (`sceneTex`, `sharpSceneSnapshotTex`, `externalSceneTex`, `depthTex`, `glassMipTex`,
+    /// `lensBackdropTextures`, `cachedOffscreenDstTex`). Drops to `0` after `releaseOffscreenTargets()`.
     public var offscreenTargetAllocatedBytes: Int {
         (sceneTex?.allocatedSize ?? 0)
             + (sharpSceneSnapshotTex?.allocatedSize ?? 0)
@@ -660,6 +661,7 @@ public final class Compositor {
             newMipViews.append(view)
         }
         sceneTex = newSceneTex
+        sharpSceneSnapshotTex = nil
         externalSceneTex = nil
         glassMipTex = mipTex
         glassMipViews = newMipViews
@@ -1494,7 +1496,6 @@ public final class Compositor {
     /// above 4,096 bytes so oversized payloads never violate Metal API validation.
     /// Returns `false` if allocation fails or exceeds `device.maxBufferLength` so callers skip the draw safely.
     @inline(__always)
-    @discardableResult
     private func bindUniformBytes(
         _ bytes: [UInt8],
         on enc: MTLRenderCommandEncoder,
@@ -2285,7 +2286,10 @@ public final class Compositor {
             let l3Idx = RenderLayer.glassChrome.rawValue
             let layer3NeedsSharpScene = scene.needsSharpSceneTexture
                 || (l3Idx < scene.layerUI.count
-                    && scene.layerUI[l3Idx].contains(where: { $0.params0.z > 6.5 && $0.params0.z < 7.5 && $0.params2.y < 0.5 }))
+                    && scene.layerUI[l3Idx].contains(where: {
+                        ($0.params0.z > 6.5 && $0.params0.z < 7.5 && $0.params2.y < 0.5)
+                            || ($0.params0.z > 11.5 && $0.params1.x < 2.0)
+                    }))
             if scene.needsBlurPyramid, scene.externalGlassBackdropTexture == nil, scene.cutouts.isEmpty {
                 var canBakeAfterPockets = true
                 if layerHasGeometry(l3Idx) {
@@ -2301,7 +2305,7 @@ public final class Compositor {
                                 sourceSlice: 0,
                                 sourceLevel: 0,
                                 sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                                sourceSize: MTLSize(width: pxW, height: pxH, depth: 1),
+                                sourceSize: MTLSize(width: sTex.width, height: sTex.height, depth: 1),
                                 to: snap,
                                 destinationSlice: 0,
                                 destinationLevel: 0,

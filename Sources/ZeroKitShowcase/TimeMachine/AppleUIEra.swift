@@ -1121,9 +1121,8 @@ public extension RenderContext {
     var lockModernOuterBackdrop: Bool {
         get { currentEraState?.lockModernOuterBackdrop ?? false }
         set {
-            if let state = currentEraState {
-                state.lockModernOuterBackdrop = newValue
-            }
+            let state = getOrCreateEraState(eraProgress: eraProgress, timeline: eraTimeline)
+            state.lockModernOuterBackdrop = newValue
         }
     }
 

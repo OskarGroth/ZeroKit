@@ -146,6 +146,7 @@ public enum GlassEffectContainer {
             shapes: shapes,
             smoothKPt: smoothKPt,
             frost: frost,
+            strength: ctx.themeGlassStrength(1.0),
             clipPt: clipPt,
             layer: layer
         )
