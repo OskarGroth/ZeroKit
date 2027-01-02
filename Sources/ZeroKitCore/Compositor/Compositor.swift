@@ -1874,6 +1874,7 @@ public final class Compositor {
            pocket.placement == .afterGlassChrome,
            scene.needsBlurPyramid,
            scene.externalGlassBackdropTexture == nil,
+           scene.cutouts.isEmpty,
            layerHasGeometry(RenderLayer.glassChrome.rawValue) {
             let l3Pass = makeLoadRenderPass(texture: sTex)
             if let l3Enc = cmdBuf.makeRenderCommandEncoder(descriptor: l3Pass) {

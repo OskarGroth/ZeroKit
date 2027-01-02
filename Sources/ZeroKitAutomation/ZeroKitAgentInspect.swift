@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 import ZeroKitCore
 @_spi(ZeroKitAutomation) import ZeroKitMac
 
-/// Universal headless AI-agent visual & semantic inspector shipped inside `ZeroKitMac`.
+/// Universal headless AI-agent visual & semantic inspector shipped inside `ZeroKitAutomation`.
 ///
 /// Any macOS ZeroKit application can enable `--agent-inspect` in one line inside `main.swift`:
 /// ```swift

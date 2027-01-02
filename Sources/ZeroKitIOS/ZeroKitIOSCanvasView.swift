@@ -277,16 +277,17 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     private var retainedSceneAdapter: ZeroKitIOSSceneControllerAdapter?
     /// Attaches a pure-`ZeroKitCore` `ZeroKitSceneController` directly to this iOS canvas view.
     public func setSceneController(_ sceneController: ZeroKitSceneController?) {
+        let prev = retainedSceneAdapter
+        prev?.hostView = nil
         if let sc = sceneController {
             let adapter = ZeroKitIOSSceneControllerAdapter(sc)
-            adapter.hostView = self
-            let prev = retainedSceneAdapter
             retainedSceneAdapter = adapter
             controller = adapter
-            _ = prev
+            adapter.hostView = self
         } else {
-            controller = nil
             retainedSceneAdapter = nil
+            controller = nil
+            refreshTextInputTraits()
         }
     }
     internal weak var _inputDelegate: UITextInputDelegate?
@@ -823,6 +824,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             syncAppearanceFromTraitCollection()
             syncDisplayEDRHeadroom(requestRedraw: false)
             setupDisplayLinkIfNeeded()
+            (controller as? ZeroKitIOSSceneControllerAdapter)?.syncTextInputFocusIfNeeded()
             requestRender(immediateWake: true)
         }
     }

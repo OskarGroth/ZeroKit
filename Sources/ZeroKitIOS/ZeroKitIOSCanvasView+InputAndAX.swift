@@ -667,18 +667,21 @@ public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
     /// Synchronizes UIKit's first-responder state, software keyboard `inputView`, and `UITextInputTraits`
     /// whenever the wrapped pure-`ZeroKitCore` `sceneController.textFieldGroup` enters, switches, or leaves focus.
     public func syncTextInputFocusIfNeeded() {
+        guard let host = hostView, host.controller === self else { return }
         let group = sceneController.textFieldGroup
         let fid = group?.focusedFieldID
         let desc = group?.focusedDescriptor
         let sec = desc?.isSecure ?? false
         let kb = desc?.keyboardKind ?? .default
         let rk = desc?.returnKeyKind ?? .default
+        let needsResponder = (fid != nil && host.window != nil && !host.isFirstResponder)
 
         let changed = (group !== lastSyncedGroup)
             || (fid != lastSyncedFieldID)
             || (sec != lastSyncedSecure)
             || (kb != lastSyncedKeyboardKind)
             || (rk != lastSyncedReturnKeyKind)
+            || needsResponder
         guard changed else { return }
 
         lastSyncedGroup = group
@@ -689,18 +692,16 @@ public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
 
         if let group, fid != nil {
             if textFieldGroupDelegate?.group !== group {
-                textFieldGroupDelegate = ZeroKitIOSTextFieldGroupDelegate(group: group, canvasView: hostView)
+                textFieldGroupDelegate = ZeroKitIOSTextFieldGroupDelegate(group: group, canvasView: host)
             } else {
-                textFieldGroupDelegate?.canvasView = hostView
+                textFieldGroupDelegate?.canvasView = host
             }
-            if let host = hostView {
-                if !host.isFirstResponder {
-                    _ = host.becomeFirstResponder()
-                }
-                host.refreshTextInputTraits()
+            if host.window != nil && !host.isFirstResponder {
+                _ = host.becomeFirstResponder()
             }
+            host.refreshTextInputTraits()
         } else {
-            hostView?.refreshTextInputTraits()
+            host.refreshTextInputTraits()
         }
     }
 

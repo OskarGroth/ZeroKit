@@ -1128,7 +1128,7 @@ extension ZeroKitCLI {
         let keywords: Set<String> = [
             "class", "struct", "enum", "protocol", "func", "var", "let", "import", "return",
             "switch", "case", "default", "for", "while", "if", "else", "guard", "self", "Self", "nil", "true", "false",
-            "ZeroKit", "ZeroKitCore", "ZeroKitMac", "ZeroKitIOS", "ZeroKitTestKit", "ZeroKitUI"
+            "ZeroKit", "ZeroKitCore", "ZeroKitMac", "ZeroKitIOS", "ZeroKitTestKit", "ZeroKitUI", "ZeroKitAutomation", "ZeroKitLintCore"
         ]
         guard !keywords.contains(name) else { return false }
         let scalars = Array(name.unicodeScalars)

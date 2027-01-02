@@ -1449,6 +1449,12 @@ public final class RenderContext {
             if hitRegions.count > hitStart {
                 hitRegions.removeLast(hitRegions.count - hitStart)
             }
+            if inspectorRedactedRegions.count > redactedStart {
+                inspectorRedactedRegions.removeLast(inspectorRedactedRegions.count - redactedStart)
+            }
+            if suppressedHitRegions.count > suppressedStart {
+                suppressedHitRegions.removeLast(suppressedHitRegions.count - suppressedStart)
+            }
             return
         }
 
@@ -2307,10 +2313,22 @@ public final class RenderContext {
     ) {
         let effOpacity = opacity * activeOpacity
         guard rectPt.width > 0.5, rectPt.height > 0.5, effOpacity > 0.002 else { return }
+        var drawRect = rectPt
         let resolvedUV: SIMD4<Float>
         switch contentMode {
-        case .stretch, .fit:
+        case .stretch:
             resolvedUV = uvRect ?? SIMD4<Float>(0, 0, 1, 1)
+        case .fit:
+            resolvedUV = uvRect ?? SIMD4<Float>(0, 0, 1, 1)
+            let mediaAspect = Float(max(1, videoFrame.width)) / Float(max(1, videoFrame.height))
+            let targetAspect = Float(rectPt.width / max(1, rectPt.height))
+            if mediaAspect > targetAspect {
+                let fitH = rectPt.width / CGFloat(mediaAspect)
+                drawRect = CGRect(x: rectPt.minX, y: rectPt.midY - fitH * 0.5, width: rectPt.width, height: fitH)
+            } else {
+                let fitW = rectPt.height * CGFloat(mediaAspect)
+                drawRect = CGRect(x: rectPt.midX - fitW * 0.5, y: rectPt.minY, width: fitW, height: rectPt.height)
+            }
         case .fill:
             resolvedUV = uvRect ?? Self.aspectFillUV(
                 mediaW: Float(videoFrame.width),
@@ -2322,7 +2340,7 @@ public final class RenderContext {
         let safeRadius = radiusPt.isFinite ? max(0, radiusPt) : 0
         let safeBorderW = borderWidthPt.isFinite ? max(0, borderWidthPt) : 0
         let inst = TexturedQuadInstanceGPU(
-            rect: toPx(rectPt),
+            rect: toPx(drawRect),
             clipRect: toClipPx(clipPt),
             uvRect: resolvedUV,
             borderColor: border,
@@ -2554,16 +2572,15 @@ public final class RenderContext {
         if activeClipPt != nil {
             inst.clipRect = intersectExistingClipPx(inst.clipRect)
         }
-        let outCmd = TexturedQuadDrawCommand(
-            instance: inst,
-            rgbaTexture: cmd.rgbaTexture,
-            videoYTexture: cmd.videoYTexture,
-            videoCbCrTexture: cmd.videoCbCrTexture,
-            retainedRefs: cmd.retainedRefs,
-            customPipeline: cmd.customPipeline,
-            fragmentUniforms: cmd.fragmentUniforms
-        )
-        layerQuads[resolvedLayer(layer, defaultLayer: .cards).rawValue].append(outCmd)
+        if cmd.requestsGlassBackdrop {
+            guard appendClippedGlassBandPx(inst.rect, clipPx: inst.clipRect) else { return }
+        }
+        var outCmd = cmd
+        outCmd.instance = inst
+        let targetLayer = (cmd.requestsGlassBackdrop || cmd.requestsSharpSceneTexture)
+            ? resolvedPostBlurLayer(layer)
+            : resolvedLayer(layer, defaultLayer: .cards)
+        layerQuads[targetLayer.rawValue].append(outCmd)
     }
 
     /// Read-only view of cards emitted into `layer` during the current frame.

@@ -2875,7 +2875,7 @@ public enum ShowcaseRenderHooks {
         library: MTLLibrary,
         pixelFormat: MTLPixelFormat
     ) -> (MTLRenderPipelineState, MTLDepthStencilState)? {
-        let key = "\(device.registryID)-\(pixelFormat.rawValue)"
+        let key = "\(device.registryID)-\(ObjectIdentifier(library))-\(pixelFormat.rawValue)"
         cacheLock.lock()
         let cachedPSO = depthPSOs[key]
         let cachedState = depthStates[device.registryID]

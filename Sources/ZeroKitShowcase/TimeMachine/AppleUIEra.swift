@@ -1110,6 +1110,7 @@ public extension RenderContext {
             backdrop.baseColor = palette.canvasBg
             clearColor = palette.canvasBg
             backdropAuxParams = .zero
+            ensureShowcasePreFinishRegistered()
         }
     }
 
@@ -1205,12 +1206,14 @@ public extension RenderContext {
 }
 
 #if os(macOS)
+private final class EraChromeWindowState {
+    var lastAppliedCornerRadius: Float = -1
+    var originalFrameLayerCornerState: (radius: CGFloat, curve: CALayerCornerCurve, masksToBounds: Bool)?
+    var hasModifiedEraChrome: Bool = false
+}
+
 @MainActor
-private var lastEraAppliedCornerRadiusByWindow: [ObjectIdentifier: Float] = [:]
-@MainActor
-private var originalFrameLayerCornerStateByWindow: [ObjectIdentifier: (radius: CGFloat, curve: CALayerCornerCurve, masksToBounds: Bool)] = [:]
-@MainActor
-private var hasModifiedEraChromeByWindow: Set<ObjectIdentifier> = []
+private let eraChromeStateByWindow = NSMapTable<ZeroKitWindow, EraChromeWindowState>.weakToStrongObjects()
 
 public extension ZeroKitWindow {
     /// Adapts the outer macOS `NSWindow` corner radius and native traffic-light visibility
@@ -1224,20 +1227,28 @@ public extension ZeroKitWindow {
         let isContinuous = isModern || w.w26 > 0.5
         nativeWindowButtonsVisible = isModern
 
-        let key = ObjectIdentifier(self)
-        let lastRadius = lastEraAppliedCornerRadiusByWindow[key] ?? -1
-        if abs(cornerRadius - lastRadius) > 0.15 {
-            lastEraAppliedCornerRadiusByWindow[key] = cornerRadius
+        let state: EraChromeWindowState
+        if let existing = eraChromeStateByWindow.object(forKey: self) {
+            state = existing
+        } else {
+            let created = EraChromeWindowState()
+            eraChromeStateByWindow.setObject(created, forKey: self)
+            state = created
+        }
+        if abs(cornerRadius - state.lastAppliedCornerRadius) > 0.15 {
+            state.lastAppliedCornerRadius = cornerRadius
             if isModern {
-                if hasModifiedEraChromeByWindow.remove(key) != nil {
+                if state.hasModifiedEraChrome {
+                    state.hasModifiedEraChrome = false
                     self.isOpaque = true
                     self.backgroundColor = .windowBackgroundColor
                     if let layer = contentView?.layer {
                         layer.cornerRadius = 0
                         layer.masksToBounds = false
                     }
-                    if let saved = originalFrameLayerCornerStateByWindow.removeValue(forKey: key),
+                    if let saved = state.originalFrameLayerCornerState,
                        let frameLayer = contentView?.superview?.layer {
+                        state.originalFrameLayerCornerState = nil
                         frameLayer.cornerRadius = saved.radius
                         frameLayer.cornerCurve = saved.curve
                         frameLayer.masksToBounds = saved.masksToBounds
@@ -1245,10 +1256,10 @@ public extension ZeroKitWindow {
                     self.invalidateShadow()
                 }
             } else {
-                hasModifiedEraChromeByWindow.insert(key)
-                if originalFrameLayerCornerStateByWindow[key] == nil,
+                state.hasModifiedEraChrome = true
+                if state.originalFrameLayerCornerState == nil,
                    let frameLayer = contentView?.superview?.layer {
-                    originalFrameLayerCornerStateByWindow[key] = (
+                    state.originalFrameLayerCornerState = (
                         radius: frameLayer.cornerRadius,
                         curve: frameLayer.cornerCurve,
                         masksToBounds: frameLayer.masksToBounds
