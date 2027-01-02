@@ -411,10 +411,12 @@ final class ZeroKitWindowChromeTests: XCTestCase {
         let axA = (canvasA.accessibilityChildren() as? [ZeroKitAXElement]) ?? []
         let closeAXA = try XCTUnwrap(axA.first { $0.regionID == "ax-\(ZeroKitWindowStoplights.closeActionID)" })
 
-        // Sibling canvas B opens a modal -> blocks BOTH VoiceOver close AND pointer click on canvas A!
+        // Sibling canvas B opens a modal -> blocks BOTH VoiceOver (stoplights + ordinary buttons) AND full down/up click on canvas A!
         ctrlB.modalMinZOrder = 4000
         XCTAssertFalse(closeAXA.accessibilityPerformPress(), "Modal on sibling canvas B must block VoiceOver stoplight activation on canvas A")
-        let clickOnButtonA = try XCTUnwrap(NSEvent.mouseEvent(
+        let btnAXA = try XCTUnwrap(axA.first { $0.regionID == "ax-tb-testButton" })
+        XCTAssertFalse(btnAXA.accessibilityPerformPress(), "Modal on sibling canvas B must block VoiceOver activation of ordinary controls on canvas A")
+        let clickOnButtonADown = try XCTUnwrap(NSEvent.mouseEvent(
             with: .leftMouseDown,
             location: NSPoint(x: 122, y: multiWin.frame.height - 20),
             modifierFlags: [],
@@ -425,9 +427,21 @@ final class ZeroKitWindowChromeTests: XCTestCase {
             clickCount: 1,
             pressure: 1
         ))
-        multiWin.sendEvent(clickOnButtonA)
-        XCTAssertEqual(ctrlA.buttonClickCount, 0, "Modal on sibling canvas B must block pointer clicks reaching canvas A")
-        XCTAssertFalse(canvasA.acceptsFirstMouse(for: clickOnButtonA))
+        let clickOnButtonAUp = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: NSPoint(x: 122, y: multiWin.frame.height - 20),
+            modifierFlags: [],
+            timestamp: 0.05,
+            windowNumber: multiWin.windowNumber,
+            context: nil,
+            eventNumber: 13,
+            clickCount: 1,
+            pressure: 0
+        ))
+        multiWin.sendEvent(clickOnButtonADown)
+        multiWin.sendEvent(clickOnButtonAUp)
+        XCTAssertEqual(ctrlA.buttonClickCount, 0, "Modal on sibling canvas B must block full click lifecycle reaching canvas A")
+        XCTAssertFalse(canvasA.acceptsFirstMouse(for: clickOnButtonADown))
         ctrlB.modalMinZOrder = nil
 
         // Sibling canvas B opens a context menu -> blocks VoiceOver close on canvas A, and outside click dismisses it!
@@ -436,17 +450,71 @@ final class ZeroKitWindowChromeTests: XCTestCase {
         canvasB.openAnchoredGlassMenu(dummyMenu, anchorRectPt: CGRect(x: 10, y: 10, width: 80, height: 24))
         XCTAssertTrue(canvasB.hasActiveContextMenuBlocking)
         XCTAssertFalse(closeAXA.accessibilityPerformPress(), "Context menu on sibling canvas B must block VoiceOver stoplight activation on canvas A")
-        multiWin.sendEvent(clickOnButtonA)
+        multiWin.sendEvent(clickOnButtonADown)
         XCTAssertFalse(canvasB.hasActiveContextMenuBlocking, "Outside click targeting sibling canvas A must dismiss canvas B's context menu")
         XCTAssertFalse(multiWin.hasBlockingModalOrContextMenu())
         canvasB.dismissContextMenu(animated: false)
 
-        // AppKit view occluding stoplights blocks both pointer capture and VoiceOver press.
+        // AppKit view occluding stoplights blocks both pointer capture and VoiceOver press — including directly on a FLIPPED contentView!
         final class OpaqueCoverView: NSView {
             override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
         }
-        let cover = OpaqueCoverView(frame: NSRect(x: 0, y: multiRoot.bounds.height - 60, width: 120, height: 60))
-        multiRoot.addSubview(cover)
+        let flippedWin = ZeroKitWindow(contentRect: NSRect(x: 120, y: 120, width: 640, height: 420), title: "Flipped Occluder")
+        let flippedCanvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+        let flippedCtrl = CustomChromeTestController()
+        flippedCtrl.hostWindow = flippedWin
+        flippedCanvas.controller = flippedCtrl
+        flippedWin.contentView = flippedCanvas
+        flippedWin.enableCustomWindowChrome(.macOSUnified)
+        let fCtx = flippedCanvas.renderContext
+        fCtx.beginFrame(viewportPt: CGSize(width: 640, height: 420), scale: 2.0, isLightMode: false)
+        flippedCtrl.buildScene(ctx: fCtx, viewportPt: CGSize(width: 640, height: 420), scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: CGPoint(x: 26, y: 26))
+        flippedCanvas.installSceneForTesting(fCtx.finishScene())
+        // Flipped canvas: top-left corner is y = 0..60 (NOT height-60..height)!
+        let flippedCover = OpaqueCoverView(frame: NSRect(x: 0, y: 0, width: 120, height: 60))
+        flippedCanvas.addSubview(flippedCover)
+        let flippedCloseClick = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: 26, y: flippedWin.frame.height - 26),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: flippedWin.windowNumber,
+            context: nil,
+            eventNumber: 14,
+            clickCount: 1,
+            pressure: 1
+        ))
+        let flippedAX = (flippedCanvas.accessibilityChildren() as? [ZeroKitAXElement])?.first { $0.regionID == "ax-\(ZeroKitWindowStoplights.closeActionID)" }
+        flippedWin.sendEvent(flippedCloseClick)
+        XCTAssertNil(flippedWin.trackedStoplight, "Occluding subview on a flipped ZeroKitCanvasView contentView must block stoplight capture")
+        XCTAssertEqual(flippedAX?.accessibilityPerformPress(), false, "Occluding subview on a flipped ZeroKitCanvasView contentView must block VoiceOver stoplight press")
+        flippedCover.removeFromSuperview()
+        flippedWin.close()
+
+        // Opacity-0 stoplight suppression: ctx.withOpacity(0) must emit zero stoplight HitRegions.
+        let zeroOpCtx = canvasA.renderContext
+        zeroOpCtx.beginFrame(viewportPt: CGSize(width: 640, height: 420), scale: 2.0, isLightMode: false)
+        zeroOpCtx.withOpacity(0.0) {
+            ctrlA.stoplights.buildScene(ctx: zeroOpCtx, window: multiWin, isLightMode: false, pointerPt: CGPoint(x: 26, y: 26))
+        }
+        let zeroOpScene = zeroOpCtx.finishScene()
+        XCTAssertTrue(zeroOpScene.hitRegions.filter { $0.actionID.hasPrefix(ZeroKitWindowStoplights.actionPrefix) }.isEmpty, "ctx.withOpacity(0) must not emit actionable stoplights")
+
+        // Higher-zOrder NON-interactive scene overlay covering a stoplight must block activation.
+        let occCtx = canvasA.renderContext
+        occCtx.beginFrame(viewportPt: CGSize(width: 640, height: 420), scale: 2.0, isLightMode: false)
+        ctrlA.stoplights.buildScene(ctx: occCtx, window: multiWin, isLightMode: false, pointerPt: CGPoint(x: 26, y: 26), zOrder: 6000)
+        occCtx.registerHit(HitRegion(
+            id: "ax-overlay-scrim",
+            actionID: "overlay:scrim",
+            rectPt: CGRect(x: 0, y: 0, width: 120, height: 60),
+            zOrder: 7000,
+            role: .group,
+            label: "Scrim",
+            isEnabled: true,
+            isInteractive: false
+        ))
+        canvasA.installSceneForTesting(occCtx.finishScene())
         let closeClickA = try XCTUnwrap(NSEvent.mouseEvent(
             with: .leftMouseDown,
             location: NSPoint(x: 26, y: multiWin.frame.height - 26),
@@ -454,14 +522,12 @@ final class ZeroKitWindowChromeTests: XCTestCase {
             timestamp: 0,
             windowNumber: multiWin.windowNumber,
             context: nil,
-            eventNumber: 13,
+            eventNumber: 15,
             clickCount: 1,
             pressure: 1
         ))
         multiWin.sendEvent(closeClickA)
-        XCTAssertNil(multiWin.trackedStoplight, "Occluded stoplight must not capture pointer clicks")
-        XCTAssertFalse(closeAXA.accessibilityPerformPress(), "Occluded stoplight must not activate via VoiceOver")
-        cover.removeFromSuperview()
+        XCTAssertNil(multiWin.trackedStoplight, "Higher-zOrder non-interactive overlay must block stoplight capture")
 
         // Hidden canvas blocks cached VoiceOver element press; plain NSWindow also rejects stoplight AX press.
         canvasA.isHidden = true

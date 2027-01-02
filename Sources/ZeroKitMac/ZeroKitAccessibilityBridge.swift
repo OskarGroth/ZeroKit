@@ -483,6 +483,12 @@ public final class ZeroKitAccessibilityBridge {
               let region = element.region,
               elementCache[element.regionID] === element else { return nil }
         if let minZ = hostView?.activeModalMinZOrder, region.zOrder < minZ { return nil }
+        if let host = hostView,
+           let zkw = host.window as? ZeroKitWindow,
+           let blocker = zkw.blockingModalOrContextMenuCanvas(),
+           blocker !== host {
+            return nil
+        }
         if requireEnabled && !region.isEnabled { return nil }
         return region
     }

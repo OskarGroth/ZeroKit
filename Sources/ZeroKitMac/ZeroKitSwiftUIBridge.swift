@@ -110,11 +110,13 @@ public final class ZeroKitWindow: NSWindow {
 
     private weak var titlebarDragBlocker: ZeroKitTitlebarDragBlockerView?
     private weak var stoplightTrackingHost: ZeroKitStoplightHoverTrackingView?
+    private weak var forwardedBlockingCanvas: ZeroKitCanvasView?
     private nonisolated(unsafe) var customChromeObservers: [NSObjectProtocol] = []
     private var suppressNativeTitlebarDoubleClick: Bool = false
     private var didPerformDragInEvent: Bool = false
     private var priorCustomChromeIsOpaque: Bool?
     private var priorCustomChromeBackgroundColor: NSColor?
+    private var addedFullScreenPrimaryForCustomChrome: Bool = false
 
     /// Controls whether window close/miniaturize/zoom buttons (native in unified mode, or pure-Metal
     /// in custom chrome mode) are visible.
@@ -209,6 +211,7 @@ public final class ZeroKitWindow: NSWindow {
             && !collectionBehavior.contains(.fullScreenAuxiliary)
             && !collectionBehavior.contains(.fullScreenNone) {
             collectionBehavior.insert(.fullScreenPrimary)
+            addedFullScreenPrimaryForCustomChrome = true
         }
         if customChromeStyle == style {
             installCustomChromeObserversIfNeeded()
@@ -300,6 +303,11 @@ public final class ZeroKitWindow: NSWindow {
         isStoplightGroupHovered = false
         trackedStoplight = nil
         isTrackedStoplightInside = false
+        forwardedBlockingCanvas = nil
+        if addedFullScreenPrimaryForCustomChrome {
+            collectionBehavior.remove(.fullScreenPrimary)
+            addedFullScreenPrimaryForCustomChrome = false
+        }
         if let cv = contentView, let layer = cv.layer {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -445,9 +453,17 @@ public final class ZeroKitWindow: NSWindow {
         }
     }
 
+    /// Hit-tests `contentView` using coordinates properly converted into `contentView.superview`'s
+    /// coordinate space (required by `NSView.hitTest(_:)` so flipped content views aren't Y-mirrored).
+    private func hitTestContentView(atWindowPoint windowPt: NSPoint) -> NSView? {
+        guard let root = contentView else { return nil }
+        let ptInSuperview = root.superview?.convert(windowPt, from: nil) ?? windowPt
+        return root.hitTest(ptInSuperview)
+    }
+
     /// Verifies that `canvas` is frontmost & unoccluded at `windowPt`, and that its current `lastScene`
-    /// contains a visible, unclipped, enabled stoplight `HitRegion` for `actionID` without a higher-zOrder
-    /// scene region sitting on top of it.
+    /// contains a visible, unclipped, enabled stoplight `HitRegion` for `actionID` without any higher-zOrder
+    /// visible region (interactive or non-interactive) sitting on top of it.
     internal func canActivateRenderedStoplight(
         actionID targetAction: String,
         in canvas: ZeroKitCanvasView,
@@ -456,8 +472,7 @@ public final class ZeroKitWindow: NSWindow {
         guard showsCustomStoplights,
               !canvas.isHiddenOrHasHiddenAncestor,
               canvas.window === self,
-              let root = contentView,
-              let hitView = root.hitTest(root.convert(windowPt, from: nil)),
+              let hitView = hitTestContentView(atWindowPoint: windowPt),
               hitView === canvas,
               let scene = canvas.lastScene else { return false }
         let localPt = canvas.convert(windowPt, from: nil)
@@ -466,7 +481,12 @@ public final class ZeroKitWindow: NSWindow {
             let visibleRect = r.clipRectPt.map { r.screenBoundingRectPt.intersection($0) } ?? r.screenBoundingRectPt
             return !visibleRect.isNull && visibleRect.width > 0 && visibleRect.height > 0 && visibleRect.contains(localPt)
         }) else { return false }
-        if let topHit = scene.hitTest(pointPt: localPt, minZOrder: nil), topHit.zOrder > region.zOrder {
+        let occludedByHigherRegion = scene.hitRegions.contains { other in
+            guard other.zOrder > region.zOrder, other.rawBodyScale > 0.001 else { return false }
+            let otherVis = other.clipRectPt.map { other.screenBoundingRectPt.intersection($0) } ?? other.screenBoundingRectPt
+            return !otherVis.isNull && otherVis.width > 0 && otherVis.height > 0 && otherVis.contains(localPt)
+        }
+        if occludedByHigherRegion {
             return false
         }
         return true
@@ -475,9 +495,7 @@ public final class ZeroKitWindow: NSWindow {
     /// Verifies that the frontmost unoccluded `ZeroKitCanvasView` at `windowPt` actually rendered the
     /// matching visible, unclipped, enabled stoplight `HitRegion` in its current `lastScene`.
     private func hasRenderedStoplight(_ kind: ZeroKitWindowStoplightKind, atWindowPoint windowPt: NSPoint) -> Bool {
-        guard let root = contentView,
-              let hitView = root.hitTest(root.convert(windowPt, from: nil)),
-              let cv = hitView as? ZeroKitCanvasView else { return false }
+        guard let cv = hitTestContentView(atWindowPoint: windowPt) as? ZeroKitCanvasView else { return false }
         return canActivateRenderedStoplight(actionID: Self.actionID(for: kind), in: cv, atWindowPoint: windowPt)
     }
 
@@ -686,6 +704,7 @@ public final class ZeroKitWindow: NSWindow {
 
     public override func resignKey() {
         isInterceptingTitlebarPointer = false
+        forwardedBlockingCanvas = nil
         if trackedStoplight != nil {
             trackedStoplight = nil
             isTrackedStoplightInside = false
@@ -707,6 +726,22 @@ public final class ZeroKitWindow: NSWindow {
     public override func sendEvent(_ event: NSEvent) {
         // Custom ZeroKit window chrome path (zero NSToolbar + pure-Metal stoplights + native shadow & rim).
         if let style = customChromeStyle {
+            if let fwd = forwardedBlockingCanvas {
+                switch event.type {
+                case .leftMouseDragged:
+                    fwd.mouseDragged(with: event)
+                    return
+                case .leftMouseUp:
+                    forwardedBlockingCanvas = nil
+                    fwd.mouseUp(with: event)
+                    return
+                case .leftMouseDown:
+                    forwardedBlockingCanvas = nil
+                default:
+                    break
+                }
+            }
+
             if let tracked = trackedStoplight {
                 if !showsCustomStoplights || hasBlockingModalOrContextMenu() {
                     trackedStoplight = nil
@@ -748,10 +783,11 @@ public final class ZeroKitWindow: NSWindow {
 
             case .leftMouseDown:
                 // Cross-canvas modal/menu ownership: if a sibling ZeroKitCanvasView owns a modal or context
-                // menu and this click targets a different view, dismiss the context menu or route/consume the
-                // click so an underlying sibling canvas cannot start a drag or fire controls behind the modal.
-                if let blockingCanvas = blockingModalOrContextMenuCanvas(), let root = contentView {
-                    let hitView = root.hitTest(root.convert(event.locationInWindow, from: nil))
+                // menu and this click targets a different view, dismiss the context menu or forward the full
+                // mouseDown -> mouseDragged -> mouseUp lifecycle to the blocking canvas (or consume it) so
+                // an underlying sibling canvas cannot start a drag or fire controls behind the modal.
+                if let blockingCanvas = blockingModalOrContextMenuCanvas() {
+                    let hitView = hitTestContentView(atWindowPoint: event.locationInWindow)
                     let targetsBlocking = hitView.map { $0 === blockingCanvas || $0.isDescendant(of: blockingCanvas) } ?? false
                     if !targetsBlocking {
                         if blockingCanvas.hasActiveContextMenuBlocking {
@@ -759,6 +795,7 @@ public final class ZeroKitWindow: NSWindow {
                         } else {
                             let localPt = blockingCanvas.convert(event.locationInWindow, from: nil)
                             if blockingCanvas.bounds.contains(localPt) {
+                                forwardedBlockingCanvas = blockingCanvas
                                 blockingCanvas.mouseDown(with: event)
                             }
                         }

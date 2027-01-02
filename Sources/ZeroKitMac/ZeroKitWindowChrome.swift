@@ -221,7 +221,8 @@ public final class ZeroKitWindowStoplights {
     ) {
         guard let zkw = window as? ZeroKitWindow,
               zkw.showsCustomStoplights,
-              let style = zkw.customChromeStyle else {
+              let style = zkw.customChromeStyle,
+              ctx.activeOpacity > 0.002 else {
             groupHoverTarget = 0
             groupHoverAlpha = 0
             return
