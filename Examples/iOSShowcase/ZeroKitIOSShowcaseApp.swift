@@ -277,6 +277,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     private var tabScrubVelocity: Float = 0
     private var tabScrubPressedTab: Tab? = nil
     private var tabScrubBeforeTab: Tab? = nil
+    private var tabScrubCancelled: Bool = false
     private var tabLiftSpring = Spring1D.apple(response: 0.18, dampingFraction: 0.84, initial: 0, epsilon: 0.003)
     private var tabStretchSpring = Spring1D.apple(response: 0.24, dampingFraction: 0.68, initial: 0, epsilon: 0.002)
     private var lastTabSegRects: [CGRect] = []
@@ -2131,7 +2132,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             }
         } else {
             // 1984 System 1, 2001 OS X Aqua (concentric 11pt outer / 6pt inner rounded-rect), and 2026 Liquid Glass floating capsule Tab Bar!
-            let tabLiftTarget: Float = (isFloatingModern && !ctx.reduceTransparency && !ctx.suppressesGlassLiftLens && (
+            let tabLiftTarget: Float = (isFloatingModern && !ctx.reduceTransparency && !ctx.suppressesGlassLiftLens && !tabScrubCancelled && (
                 tabTouchID != nil || (pressedID?.hasPrefix("ios_tab_") == true)
             )) ? 1.0 : 0.0
             if ctx.reduceMotion {
@@ -4432,6 +4433,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 tabScrubVelocity = 0
                 tabScrubPressedTab = hitTab
                 tabScrubBeforeTab = activeTab
+                tabScrubCancelled = false
                 return true
             }
         }
@@ -4458,10 +4460,11 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
     /// Hardware keys go to the visible blueprint, so Escape rolls back the drag under the finger.
     /// The claimed touch stays claimed: lifting it afterwards neither commits nor taps.
     func handleKeyDown(_ event: KeyEvent) -> Bool {
-        if event.keyCode == 53, tabTouchID != nil {
+        if event.keyCode == 53, tabTouchID != nil, !tabScrubCancelled {
             let beforeTab = tabScrubBeforeTab
             let releasedCenterX = isDraggingTabScrub ? tabScrubCenterX : nil
-            tabTouchID = nil
+            // Keep `tabTouchID` claimed until `handleTouchEnded` so lifting the finger never triggers `handleTap`.
+            tabScrubCancelled = true
             isDraggingTabScrub = false
             tabScrubCenterX = nil
             tabScrubOverscrollPt = 0
@@ -4613,7 +4616,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             return
         }
         if id == tabTouchID {
-            guard lastTabSegRects.count == Tab.allCases.count, !lastTabSegRects.isEmpty else { return }
+            guard !tabScrubCancelled, pointPt.x.isFinite, lastTabSegRects.count == Tab.allCases.count, !lastTabSegRects.isEmpty else { return }
             if !isDraggingTabScrub && abs(pointPt.x - tabScrubStartPt.x) >= 3.0 {
                 isDraggingTabScrub = true
             }
@@ -4663,11 +4666,13 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             return
         }
         if id == tabTouchID {
+            let wasCancelled = cancelled || tabScrubCancelled
             let wasDragging = isDraggingTabScrub
             let tapTab = tabScrubPressedTab
             let beforeTab = tabScrubBeforeTab
             let releasedCenterX = tabScrubCenterX
             tabTouchID = nil
+            tabScrubCancelled = false
             isDraggingTabScrub = false
             tabScrubCenterX = nil
             tabScrubOverscrollPt = 0
@@ -4683,7 +4688,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                     tabIndicatorSpring.snap(to: max(0, min(Float(Tab.allCases.count - 1), continuousIdx)))
                 }
             }
-            if cancelled {
+            if wasCancelled {
                 if let beforeTab, activeTab != beforeTab {
                     switchTab(beforeTab)
                 } else {

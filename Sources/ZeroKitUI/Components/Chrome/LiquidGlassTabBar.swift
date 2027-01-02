@@ -118,7 +118,7 @@ public final class LiquidGlassTabBar {
         to pointPt: CGPoint,
         now: Double = ProcessInfo.processInfo.systemUptime
     ) {
-        guard isScrubbing, lastSegRects.count == tabs.count, !lastSegRects.isEmpty else { return }
+        guard isScrubbing, pointPt.x.isFinite, lastSegRects.count == tabs.count, !lastSegRects.isEmpty else { return }
         if !isDraggingScrub && abs(pointPt.x - scrubStartPt.x) >= 3.0 {
             isDraggingScrub = true
         }

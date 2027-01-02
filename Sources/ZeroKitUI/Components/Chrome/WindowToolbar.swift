@@ -284,7 +284,7 @@ public final class WindowToolbar {
         to pointPt: CGPoint,
         now: Double = ProcessInfo.processInfo.systemUptime
     ) {
-        guard isScrubbingTabs, case let .tabs(tabs) = center, lastTabSegRects.count == tabs.count, !lastTabSegRects.isEmpty else {
+        guard isScrubbingTabs, pointPt.x.isFinite, case let .tabs(tabs) = center, lastTabSegRects.count == tabs.count, !lastTabSegRects.isEmpty else {
             return
         }
         if !isDraggingTabScrub && abs(pointPt.x - tabScrubStartPt.x) >= 3.0 {

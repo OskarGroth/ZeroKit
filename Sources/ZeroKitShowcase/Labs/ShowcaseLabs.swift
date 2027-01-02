@@ -5051,7 +5051,7 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             return
         }
-        if isScrubbingTopTabs && lastTopTabRects.count == lastTopNavTabs.count && !lastTopTabRects.isEmpty {
+        if isScrubbingTopTabs && pointPt.x.isFinite && lastTopTabRects.count == lastTopNavTabs.count && !lastTopTabRects.isEmpty {
             if !isDraggingTopTabScrub && abs(pointPt.x - topTabScrubStartPt.x) >= 3.0 {
                 isDraggingTopTabScrub = true
             }
@@ -5539,6 +5539,7 @@ public final class ShowcaseController: ZeroKitPageController {
         if event.keyCode == 53 {
             if isScrubbingTopTabs {
                 let rollback = topTabBeforeScrub
+                let releasedTopCenterX = isDraggingTopTabScrub ? topTabScrubCenterX : nil
                 isScrubbingTopTabs = false
                 isDraggingTopTabScrub = false
                 topTabScrubCenterX = nil
@@ -5546,6 +5547,12 @@ public final class ShowcaseController: ZeroKitPageController {
                 topTabScrubVelocity = 0
                 topTabScrubPressedTab = nil
                 topTabBeforeScrub = nil
+                if let cx = releasedTopCenterX, !lastTopNavRect.isEmpty {
+                    let relX = Float(cx - CGFloat(tabPillW.position) * 0.5 - lastTopNavRect.minX)
+                    if relX.isFinite {
+                        tabPillX.snap(to: relX)
+                    }
+                }
                 if let rollback, activeTab != rollback {
                     switchTab(rollback)
                 }

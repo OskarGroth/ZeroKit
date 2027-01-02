@@ -617,7 +617,7 @@ public struct ChoiceGroupBehavior: Equatable, Sendable {
         trackRect: CGRect,
         now: Double = ProcessInfo.processInfo.systemUptime
     ) -> Bool {
-        guard isPressed, segmentRects.count == items.count, !segmentRects.isEmpty else { return false }
+        guard isPressed, pointPt.x.isFinite, segmentRects.count == items.count, !segmentRects.isEmpty else { return false }
         if !isDragging && abs(pointPt.x - dragStartPt.x) >= 3.0 {
             isDragging = true
         }
