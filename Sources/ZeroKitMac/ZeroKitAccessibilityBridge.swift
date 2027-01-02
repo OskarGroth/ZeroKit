@@ -900,6 +900,9 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
               r.isEnabled else { return false }
         if r.actionID.hasPrefix(ZeroKitWindowStoplights.actionPrefix) {
             guard host.activeModalMinZOrder == nil, !host.isContextMenuOpen else { return false }
+            if let zkw = host.window as? ZeroKitWindow {
+                guard zkw.showsCustomStoplights, !zkw.hasBlockingModalOrContextMenu() else { return false }
+            }
             return ZeroKitWindowStoplights.handleAction(r.actionID, window: host.window)
         }
         guard r.isInteractive else { return false }

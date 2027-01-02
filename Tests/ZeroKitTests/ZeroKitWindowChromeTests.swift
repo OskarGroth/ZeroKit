@@ -220,9 +220,10 @@ final class ZeroKitWindowChromeTests: XCTestCase {
         XCTAssertTrue(ZeroKitWindowStoplights.containsGroup(pointPt: CGPoint(x: 26, y: 26), window: win))
         XCTAssertFalse(ZeroKitWindowStoplights.containsGroup(pointPt: CGPoint(x: 260, y: 26), window: win))
 
-        // Step hover animation to 1.0 under reduceMotion=true and verify offscreen Metal render paints all 3 colored circles.
-        _ = controller.stoplights.step(dt: 1.0 / 60.0, reduceMotion: true)
+        // Step hover animation to 1.0 under reduceMotion=true: returns true on arrival frame so final settled frame draws, then false once settled.
+        XCTAssertTrue(controller.stoplights.step(dt: 1.0 / 60.0, reduceMotion: true))
         XCTAssertEqual(controller.stoplights.groupHoverAlpha, 1.0, accuracy: 0.001)
+        XCTAssertFalse(controller.stoplights.step(dt: 1.0 / 60.0, reduceMotion: true))
 
         for isLight in [false, true] {
             ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight)
@@ -375,12 +376,53 @@ final class ZeroKitWindowChromeTests: XCTestCase {
         XCTAssertTrue(closeSpy.closeRequested)
         win.delegate = nil
 
-        // Replacing contentView clears the old contentView's corner mask.
+        // Replacing contentView clears the old contentView's corner mask AND prevents invisible stoplight capture.
         let replacement = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
         win.contentView = replacement
         XCTAssertEqual(cv.layer?.cornerRadius, 0)
         XCTAssertEqual(cv.layer?.masksToBounds, false)
         XCTAssertEqual(replacement.layer?.cornerRadius, ZeroKitWindowChromeStyle.macOSUnified.cornerRadiusPt)
+        win.sendEvent(stoplightEvt)
+        XCTAssertNil(win.trackedStoplight, "Unrendered stoplights on a plain NSView must never capture clicks")
+
+        // Two-canvas regression: modal or context menu on sibling canvas B blocks VoiceOver stoplight press on canvas A.
+        let multiWin = ZeroKitWindow(contentRect: NSRect(x: 120, y: 120, width: 640, height: 420), title: "Multi-Canvas Modal")
+        let multiRoot = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+        let canvasA = try ZeroKitCanvasView(frame: multiRoot.bounds)
+        let ctrlA = CustomChromeTestController()
+        ctrlA.hostWindow = multiWin
+        canvasA.controller = ctrlA
+        multiRoot.addSubview(canvasA)
+
+        let canvasB = try ZeroKitCanvasView(frame: NSRect(x: 220, y: 100, width: 320, height: 220))
+        let ctrlB = CustomChromeTestController()
+        ctrlB.hostWindow = multiWin
+        canvasB.controller = ctrlB
+        multiRoot.addSubview(canvasB)
+
+        multiWin.contentView = multiRoot
+        multiWin.enableCustomWindowChrome(.macOSUnified)
+
+        let ctxA = canvasA.renderContext
+        ctxA.beginFrame(viewportPt: CGSize(width: 640, height: 420), scale: 2.0, isLightMode: false)
+        ctrlA.buildScene(ctx: ctxA, viewportPt: CGSize(width: 640, height: 420), scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: CGPoint(x: 26, y: 26))
+        canvasA.installSceneForTesting(ctxA.finishScene())
+
+        let axA = (canvasA.accessibilityChildren() as? [ZeroKitAXElement]) ?? []
+        let closeAXA = try XCTUnwrap(axA.first { $0.regionID == "ax-\(ZeroKitWindowStoplights.closeActionID)" })
+
+        // Sibling canvas B opens a modal -> blocks VoiceOver close on canvas A!
+        ctrlB.modalMinZOrder = 4000
+        XCTAssertFalse(closeAXA.accessibilityPerformPress(), "Modal on sibling canvas B must block VoiceOver stoplight activation on canvas A")
+        ctrlB.modalMinZOrder = nil
+
+        // Sibling canvas B opens a context menu -> blocks VoiceOver close on canvas A!
+        let dummyMenu = NSMenu()
+        dummyMenu.addItem(NSMenuItem(title: "Test", action: nil, keyEquivalent: ""))
+        canvasB.openAnchoredGlassMenu(dummyMenu, anchorRectPt: CGRect(x: 10, y: 10, width: 80, height: 24))
+        XCTAssertTrue(canvasB.isContextMenuOpen)
+        XCTAssertFalse(closeAXA.accessibilityPerformPress(), "Context menu on sibling canvas B must block VoiceOver stoplight activation on canvas A")
+        canvasB.dismissContextMenu()
 
         // Prior transparent backing is preserved on disableCustomWindowChrome().
         let glassWin = ZeroKitWindow(contentRect: NSRect(x: 120, y: 120, width: 400, height: 300), title: "Glass Restore")
@@ -392,6 +434,7 @@ final class ZeroKitWindowChromeTests: XCTestCase {
         XCTAssertEqual(glassWin.backgroundColor, .clear)
 
         win.close()
+        multiWin.close()
         glassWin.close()
     }
 }

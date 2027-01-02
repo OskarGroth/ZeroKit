@@ -193,7 +193,8 @@ public final class ZeroKitWindowStoplights {
         }
     }
 
-    /// Advances the 75ms stoplight hover/glyph fade animation. Returns `true` while still animating.
+    /// Advances the 75ms stoplight hover/glyph fade animation. Returns `true` whenever `groupHoverAlpha`
+    /// changed (including the final arrival frame) so the settled state is always rendered.
     public func step(dt: Float, reduceMotion: Bool) -> Bool {
         let clampedDt = min(max(dt, 1.0 / 240.0), 1.0 / 20.0)
         if abs(groupHoverAlpha - groupHoverTarget) > 0.004 {
@@ -202,7 +203,6 @@ public final class ZeroKitWindowStoplights {
             groupHoverAlpha = max(0, min(1, groupHoverAlpha))
             if abs(groupHoverAlpha - groupHoverTarget) <= 0.004 {
                 groupHoverAlpha = groupHoverTarget
-                return false
             }
             return true
         }

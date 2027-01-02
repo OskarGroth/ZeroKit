@@ -82,7 +82,8 @@ public final class ZeroKitWindow: NSWindow {
     // MARK: - Custom Window Chrome State (Zero NSToolbar + Native WindowServer Shadow & Rim)
 
     /// Active custom chrome configuration (`nil` when using standard/unified toolbar AppKit chrome).
-    public var customChromeStyle: ZeroKitWindowChromeStyle? {
+    /// Configure via `enableCustomWindowChrome(_:)` and `disableCustomWindowChrome()`.
+    public private(set) var customChromeStyle: ZeroKitWindowChromeStyle? {
         didSet {
             guard customChromeStyle != oldValue else { return }
             if customChromeStyle != nil {
@@ -426,8 +427,32 @@ public final class ZeroKitWindow: NSWindow {
 
     /// Returns `true` when any visible `ZeroKitCanvasView` currently owns the window via an open
     /// modal, popover, or context menu (so custom window stoplights must yield to modal/menu dismissal).
-    private func hasBlockingModalOrContextMenu() -> Bool {
+    internal func hasBlockingModalOrContextMenu() -> Bool {
         Self.containsBlockingModalOrContextMenu(in: contentView)
+    }
+
+    private static func actionID(for kind: ZeroKitWindowStoplightKind) -> String {
+        switch kind {
+        case .close: return ZeroKitWindowStoplights.closeActionID
+        case .minimize: return ZeroKitWindowStoplights.minimizeActionID
+        case .zoom: return ZeroKitWindowStoplights.zoomActionID
+        }
+    }
+
+    /// Verifies that a visible `ZeroKitCanvasView` covering `windowPt` actually rendered the matching
+    /// enabled stoplight `HitRegion` in its current `lastScene` (preventing invisible/unrendered
+    /// stoplights from intercepting clicks when `contentView` or a controller omits stoplights).
+    private func hasRenderedStoplight(_ kind: ZeroKitWindowStoplightKind, atWindowPoint windowPt: NSPoint) -> Bool {
+        guard showsCustomStoplights,
+              let cv = Self.findTopmostCanvasView(in: contentView, containingWindowPoint: windowPt),
+              let scene = cv.lastScene else { return false }
+        let targetAction = Self.actionID(for: kind)
+        let localPt = cv.convert(windowPt, from: nil)
+        return scene.hitRegions.contains { region in
+            region.actionID == targetAction
+                && region.isEnabled
+                && region.rectPt.contains(localPt)
+        }
     }
 
     private static func containsBlockingModalOrContextMenu(in view: NSView?) -> Bool {
@@ -508,6 +533,10 @@ public final class ZeroKitWindow: NSWindow {
     public override var contentView: NSView? {
         didSet {
             if hasCustomWindowChrome {
+                if oldValue !== contentView {
+                    trackedStoplight = nil
+                    isTrackedStoplightInside = false
+                }
                 if let old = oldValue, old !== contentView, let oldLayer = old.layer {
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
@@ -671,6 +700,7 @@ public final class ZeroKitWindow: NSWindow {
                         let stillValid = showsCustomStoplights
                             && !hasBlockingModalOrContextMenu()
                             && customStoplight(atTopLeftPoint: pt) == tracked
+                            && hasRenderedStoplight(tracked, atWindowPoint: event.locationInWindow)
                         trackedStoplight = nil
                         isTrackedStoplightInside = false
                         requestTopCanvasRender()
@@ -691,7 +721,8 @@ public final class ZeroKitWindow: NSWindow {
             case .leftMouseDown:
                 let topLeftPt = topLeftWindowPoint(from: event.locationInWindow)
                 if !hasBlockingModalOrContextMenu(),
-                   let kind = customStoplight(atTopLeftPoint: topLeftPt) {
+                   let kind = customStoplight(atTopLeftPoint: topLeftPt),
+                   hasRenderedStoplight(kind, atWindowPoint: event.locationInWindow) {
                     trackedStoplight = kind
                     isTrackedStoplightInside = true
                     isStoplightGroupHovered = true
