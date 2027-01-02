@@ -506,7 +506,7 @@ public final class RenderContext {
             ? SIMD4<Float>(0.961, 0.961, 0.969, 1.0)
             : SIMD4<Float>(0.118, 0.118, 0.122, 1.0)
         backdrop = BackdropConfig(
-            style: .contours,
+            style: .solid,
             intensity: 1.0,
             baseColor: defaultCanvasBg,
             accentA: isLightMode

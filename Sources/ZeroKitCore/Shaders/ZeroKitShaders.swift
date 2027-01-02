@@ -1,17 +1,18 @@
 import Foundation
 
-/// High-precision Metal Shading Language (MSL) shader suite for ZeroKit.
+/// High-precision Metal Shading Language (MSL) shader suite for `ZeroKitCore`.
 ///
 /// Zero AppKit / UIKit / SwiftUI dependencies. Compiles once per `MTLDevice` into a shared library:
-/// - `livingBackdropFragment` — Calm Obsidian / Nordic Daylight / Prism atmospheric canvas with micro-dither.
+/// - `livingBackdropFragment` — Clean solid canvas fill with 8-bit TPDF micro-dither (extensible via `ShaderLibraryOverride`).
 /// - `appleBlurCopyFragment` / `appleBlurDownsampleFragment` — 6-mip 13-tap variable-blur pyramid producing exact optical blur radii.
-/// - `cardSurfaceVertex` / `cardSurfaceFragment` — Homogeneous perspective-correct 3D card renderer with fast analytical 2D `erf`
-///   Gaussian shadow approximation, Display P3 biplanar YCbCr (`420v`) video decoding, procedural artwork, and cursor-tracked specular gleam.
-/// - `uiSurfaceVertex` / `uiSurfaceFragment` — Unified SDF UI primitive renderer:
+/// - `texturedQuadVertex` / `texturedQuadFragment` — 8-slot multi-texture instanced quad renderer with rounded-rect clipping,
+///   Display P3 biplanar YCbCr (`420v`) video decoding, and `CustomQuadPipeline` extensibility.
+/// - `uiSolidFragment` / `uiLiquidGlassFragment` / `uiSurfaceFragment` — Focused low-register & unified SDF UI renderers:
 ///     (mode 0) Solid & directional gradient rounded rects + hairlines
-///     (mode 1) Apple-inspired in-canvas Liquid Glass shader (quarter-circle lens refraction, 5pt/8pt BlurFill,
+///     (mode 1) Calibrated Apple Liquid Glass shader (quarter-circle lens refraction, 5pt/8pt BlurFill,
 ///              max-luma compression, luminance-chroma FaceColorMatrix, outer KeyFill bevel, diagonal specular rim)
 ///     (mode 3) Fast analytical 2D `erf` Gaussian drop shadow approximation
+///     (mode 7 / 11 / 12) Clear glass lens, analytical GPU vectors, and programmable `SurfaceMaterial`
 /// - `glyphQuadVertex` / `glyphQuadFragment` — Subpixel-crisp Retina CoreText + SF Symbols + full-color Emoji renderer.
 public enum ZeroKitShaderSource {
     public static let sharedHeaderAndMath: String = #"""

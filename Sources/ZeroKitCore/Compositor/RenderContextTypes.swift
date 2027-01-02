@@ -172,11 +172,19 @@ public struct ScrollEdgePocketConfig: Sendable {
     }
 }
 
-public enum BackdropStyle: Float, CaseIterable, Sendable {
-    case solid = 0
-    case contours = 1
-    case aurora = 2
-    case vividPrism = 3
+/// Extensible backdrop style identifier packed into `BackdropUniformsGPU.style`.
+///
+/// `ZeroKitCore`'s default `livingBackdropFragment` renders `.solid` (flat `baseColor` with TPDF dither).
+/// Custom `ShaderLibraryOverride` extensions (such as `ZeroKitShowcase`) can define additional named
+/// styles via `extension BackdropStyle`.
+public struct BackdropStyle: RawRepresentable, Hashable, Sendable {
+    public let rawValue: Float
+
+    public init(rawValue: Float) {
+        self.rawValue = rawValue
+    }
+
+    public static let solid = BackdropStyle(rawValue: 0)
 }
 
 /// High-level semantic backdrop configuration for `RenderContext.backdrop`.
@@ -191,7 +199,7 @@ public struct BackdropConfig: Equatable, Sendable {
     public var accentB: SIMD4<Float>
 
     public init(
-        style: BackdropStyle = .contours,
+        style: BackdropStyle = .solid,
         intensity: Float = 1.0,
         baseColor: SIMD4<Float> = SIMD4<Float>(0.045, 0.048, 0.058, 1.0),
         accentA: SIMD4<Float> = SIMD4<Float>(0.16, 0.34, 0.62, 1.0),
@@ -209,7 +217,7 @@ public struct BackdropConfig: Equatable, Sendable {
     public var resolution: SIMD2<Float> = .zero
     public var time: Float = 0
     public var lightMode: Float = 0
-    public var style: Float = 1
+    public var style: Float = 0
     public var intensity: Float = 1.0
     public var pad0: Float = 0.0
     public var pad1: Float = 0.0

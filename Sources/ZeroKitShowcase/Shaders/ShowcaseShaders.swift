@@ -3,6 +3,15 @@ import Metal
 @_spi(ZeroKitGPU) import ZeroKitCore
 import simd
 
+public extension BackdropStyle {
+    /// Showcase-extended animated topographic contour backdrop (`ShowcaseShaderSource` override).
+    static let contours = BackdropStyle(rawValue: 1)
+    /// Showcase-extended animated aurora backdrop (`ShowcaseShaderSource` override).
+    static let aurora = BackdropStyle(rawValue: 2)
+    /// Showcase-extended vivid prism glass-calibration backdrop (`ShowcaseShaderSource` override).
+    static let vividPrism = BackdropStyle(rawValue: 3)
+}
+
 /// Extended Showcase Metal Shading Language (MSL) shader suite (Core substrate + 40-year Apple UI Time Machine
 /// eras, 8 procedural art archetypes, rainbow beachball, morphing Dock, and 3D AR crystal/desk reflection passes).
 ///
