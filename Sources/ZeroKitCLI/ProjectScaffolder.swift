@@ -162,6 +162,30 @@ extension ZeroKitCLI {
             }
             chosenBP = match
         }
+        // Validate canonical resolved blueprint + companion compatibility AFTER template defaults & alias resolution.
+        if useRemote, let sem = parseSemver(remoteRef) {
+            if sem.major < 2 {
+                fputs("Incompatible ZeroKit release '\(remoteRef)': ZeroKit CLI scaffolds require ZeroKit >= 2.0.0.\n", stderr)
+                return 2
+            }
+            if sem.major == 2 && sem.minor == 0 {
+                // Only blocks (and their companions) verified unmodified since v2.0.1 compile cleanly against ZeroKit 2.0.x.
+                // Blocks added/updated after v2.0.1 depend on Behaviors/ControlBehaviors/CollectionNavigation/ResizeBehavior v2.1 APIs.
+                let v201CompatibleBlocks: Set<String> = [
+                    "DiffViewerBlueprint",
+                    "TerminalBlueprint",
+                    "TradingChartBlueprint",
+                    "InfiniteCanvasNodeGraphBlueprint",
+                    "LargeTextEditorBlueprint",
+                    "MasonryHeroLightboxBlueprint",
+                    "StreamingList100kBlueprint"
+                ]
+                if let bp = chosenBP, !v201CompatibleBlocks.contains(bp.name) {
+                    fputs("Incompatible ZeroKit release '\(remoteRef)': block '\(bp.name)' and its companions require ZeroKit >= 2.1.0 (or --ref main).\n", stderr)
+                    return 2
+                }
+            }
+        }
         let includesMac = (platform == "macos" || platform == "both")
         let includesIOS = (platform == "ios" || platform == "both")
         let hasSharedCore = (platform == "both")
@@ -224,13 +248,14 @@ extension ZeroKitCLI {
         let macSrcDir = destRoot.appendingPathComponent("Sources/\(appName)", isDirectory: true)
         let iosSrcDir = destRoot.appendingPathComponent("Sources/\(appName)IOS", isDirectory: true)
         let testDir = destRoot.appendingPathComponent("Tests/\(appName)Tests", isDirectory: true)
+        let iosTestDir = destRoot.appendingPathComponent("Tests/\(appName)IOSTests", isDirectory: true)
         let bpOwnerDir: URL = hasSharedCore ? coreDir : (includesMac ? macSrcDir : iosSrcDir)
         let bpDir = bpOwnerDir.appendingPathComponent("Blueprints", isDirectory: true)
 
         var dirsToCreate: [URL] = []
         if hasSharedCore { dirsToCreate.append(coreDir) }
         if includesMac { dirsToCreate.append(macSrcDir); dirsToCreate.append(testDir) }
-        if includesIOS { dirsToCreate.append(iosSrcDir) }
+        if includesIOS { dirsToCreate.append(iosSrcDir); dirsToCreate.append(iosTestDir) }
         if chosenBP != nil || starterButtonAtom != nil { dirsToCreate.append(bpDir) }
 
         // Reject any symlinked directory component along all target directories before creating/writing anything
@@ -247,12 +272,13 @@ extension ZeroKitCLI {
         let macMainFile = macSrcDir.appendingPathComponent("\(appName)App.swift")
         let iosHostFile = iosSrcDir.appendingPathComponent("\(appName)IOSViewController.swift")
         let testFile = testDir.appendingPathComponent("\(appName)Tests.swift")
+        let iosTestFile = iosTestDir.appendingPathComponent("\(appName)IOSTests.swift")
         let agentsFile = destRoot.appendingPathComponent("AGENTS.md")
 
         var plannedOutputs: [URL] = [pkgFile, manifestFile, agentsFile]
         if hasSharedCore { plannedOutputs.append(coreSceneFile) }
         if includesMac { plannedOutputs.append(macMainFile); plannedOutputs.append(testFile) }
-        if includesIOS { plannedOutputs.append(iosHostFile) }
+        if includesIOS { plannedOutputs.append(iosHostFile); plannedOutputs.append(iosTestFile) }
         if let bp = chosenBP {
             plannedOutputs.append(bpDir.appendingPathComponent(bp.url.lastPathComponent))
             for comp in companionSources(forBlueprintName: bp.name) {
@@ -427,6 +453,19 @@ extension ZeroKitCLI {
                         .target(
                             name: \(swiftStringLiteral("\(appName)IOS")),
                             dependencies: [
+                \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitIOS", package: \(swiftStringLiteral(zkPackageIdentity)), condition: .when(platforms: [.iOS]))
+                            ]
+                        )
+                """)
+            }
+            if includesIOS {
+                let coreDep = hasSharedCore ? "                \(swiftStringLiteral("\(appName)Core")),\n" : ""
+                targetBlocks.append("""
+                        .testTarget(
+                            name: \(swiftStringLiteral("\(appName)IOSTests")),
+                            dependencies: [
+                                \(swiftStringLiteral("\(appName)IOS")),
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitIOS", package: \(swiftStringLiteral(zkPackageIdentity)), condition: .when(platforms: [.iOS]))
                             ]
@@ -1622,6 +1661,55 @@ extension ZeroKitCLI {
             #endif
             """
 
+            let iosTestSwift = """
+            import XCTest
+            #if os(iOS)
+            import UIKit
+            import ZeroKitCore
+            import ZeroKitIOS
+            @testable import \(appName)IOS
+
+            final class \(appName)IOSTests: XCTestCase {
+                @MainActor
+                func testIOSControllerBuildsSceneAndRespondsToTap() throws {
+                    let ctrl = \(appName)IOSController()
+                    let canvas = try ZeroKitIOSCanvasView(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+                    canvas.controller = ctrl
+                    ctrl.canvasView = canvas
+                    let ctx = RenderContext(atlas: canvas.sharedPool.atlas)
+                    ctx.beginFrame(viewportPt: CGSize(width: 393, height: 852), scale: 3.0, isLightMode: false, time: 0)
+                    ctrl.buildScene(
+                        ctx: ctx,
+                        viewportPt: CGSize(width: 393, height: 852),
+                        safeArea: UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0),
+                        scale: 3.0,
+                        isLightMode: false,
+                        activeTouchPt: nil,
+                        pressedID: nil
+                    )
+                    let scene = ctx.finishScene()
+                    let firstInteractive = try XCTUnwrap(
+                        scene.hitRegions.first(where: { $0.isEnabled && $0.isInteractive }),
+                        "Expected iOS controller to emit at least one interactive HitRegion"
+                    )
+                    ctrl.handleTap(id: firstInteractive.actionID, pointPt: firstInteractive.screenCenterPt)
+                    ctx.beginFrame(viewportPt: CGSize(width: 393, height: 852), scale: 3.0, isLightMode: false, time: 0.05)
+                    ctrl.buildScene(
+                        ctx: ctx,
+                        viewportPt: CGSize(width: 393, height: 852),
+                        safeArea: UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0),
+                        scale: 3.0,
+                        isLightMode: false,
+                        activeTouchPt: nil,
+                        pressedID: nil
+                    )
+                    let afterScene = ctx.finishScene()
+                    XCTAssertFalse(afterScene.hitRegions.isEmpty)\((!hasSharedCore && chosenBP == nil) ? "\n                    XCTAssertEqual(ctrl.counter, 1, \"Expected starter tap to increment counter\")" : "")
+                }
+            }
+            #endif
+            """
+
             let testViewportSize = template == "menubar" ? "CGSize(width: 348, height: 420)" : "CGSize(width: 960, height: 640)"
             let testControllerInit = template == "menubar"
                 ? "let controller = MenuBarPopoverController()"
@@ -1671,13 +1759,17 @@ extension ZeroKitCLI {
             let quotedDest = shellQuote(destRoot.path)
             let bpRelDir = hasSharedCore ? "Sources/\(appName)Core/Blueprints" : (includesMac ? "Sources/\(appName)/Blueprints" : "Sources/\(appName)IOS/Blueprints")
             let cliPrefix = useRemote ? "swift run zerokit" : "swift run --package-path \(quotedZK) zerokit"
+            let defaultBundleSlug = appName.lowercased().filter { $0.isLetter || $0.isNumber }
             var manifest = ZeroKitManifest(
                 appName: appName,
                 platform: platform,
                 template: template,
                 theme: themeArg,
                 blueprintsDir: bpRelDir,
-                blueprints: []
+                blueprints: [],
+                bundleId: "dev.zerokit.\(defaultBundleSlug.isEmpty ? "app" : defaultBundleSlug)",
+                minMacOS: includesMac ? "14.0" : nil,
+                minIOS: includesIOS ? "17.0" : nil
             )
             if let bp = chosenBP, let bpData = stagedBlueprintData {
                 manifest.upsertBlueprint(name: bp.name, slug: bp.meta.slug, filename: bp.meta.filename, payload: bpData)
@@ -1690,6 +1782,15 @@ extension ZeroKitCLI {
                 manifest.upsertBlueprint(name: btnAtom.name, slug: btnAtom.meta.slugs.first ?? "button", filename: btnAtom.meta.filename, payload: btnData)
             }
             let manifestJSON = try manifest.encodedJSON()
+            let verifyLines: String = includesMac
+                ? """
+                - **AI Headless Inspection:** `swift run \(appName) --agent-inspect --assert-invariants`
+                - **Verify headless invariants:** `swift test` (exercises real `AppController`, 0 ghost clicks, VoiceOver AX, <= 8.33 ms 120 Hz encode).
+                """
+                : """
+                - **Build for iOS Simulator:** `xcodebuild -scheme \(appName) -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO`
+                - **Verify pure-Metal invariants:** Run `\(cliPrefix) ios sim` or open `Package.swift` in Xcode targeting an iOS 17+ Simulator / device.
+                """
             let agentsMD = """
             # \(appName) — ZeroKit Metal UI App (\(platform))
 
@@ -1698,8 +1799,7 @@ extension ZeroKitCLI {
             - **Add copy-and-own blueprints:** `\(cliPrefix) add <slug...>` (auto-uses `blueprintsDir` from `zerokit.json`)
             - **Diff customized blueprints vs upstream:** `\(cliPrefix) diff`
             - **Live Metal DevTools:** Press `⌥⌘I` (`InspectorOverlay`) for hit-region wireframes & ghost-click alerts.
-            - **AI Headless Inspection:** `swift run \(appName) --agent-inspect --assert-invariants`
-            - **Verify headless invariants:** `swift test` (exercises real `AppController`, 0 ghost clicks, VoiceOver AX, <= 8.33 ms 120 Hz encode).
+            \(verifyLines)
             """
 
             try writeFileNoFollow(Data(packageSwift.utf8), to: pkgFile, force: force)
@@ -1713,6 +1813,7 @@ extension ZeroKitCLI {
             }
             if includesIOS {
                 try writeFileNoFollow(Data(iosHostSwift.utf8), to: iosHostFile, force: force)
+                try writeFileNoFollow(Data(iosTestSwift.utf8), to: iosTestFile, force: force)
             }
             try writeFileNoFollow(Data(agentsMD.utf8), to: agentsFile, force: force)
 

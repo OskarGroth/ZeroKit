@@ -83,3 +83,11 @@ Full-feature screen modules you can copy into an app (`swift run zerokit add <sl
 | Utility | Path | What It Gives You |
 |---|---|---|
 | **Streaming Markdown Splitter** | `StreamingTranscript/MarkdownStreamingSplitter.swift` | Zero-flicker incremental streaming Markdown block splitter (fences, tables, CRLF fallback). |
+
+## CLI Commands
+
+Manage components, blocks, verification, benchmarks, macOS `.app` bundles, and iOS builds with `swift run zerokit`:
+
+- `init | add | diff | components | blocks` — scaffold apps (`--platform macos|ios|both`, `--template window|menubar`, `--remote --ref`) and copy-and-own components/blocks.
+- `verify | lint | perf | doctor | docs | checklist` — run static polarity/architecture guardrails, headless verification, and scenario GPU benchmarks.
+- `build | ios <doctor|sim|test|release>` — assemble standalone macOS `.app` bundles and drive iOS Simulator / TestFlight builds.

@@ -77,7 +77,9 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
     public var fullLabel: String { fullLabel(for: .platformDefault) }
 
     public static func nearest(to progress: Float) -> AppleUIEra {
-        let idx = max(0, min(5, Int(progress.rounded())))
+        guard progress.isFinite else { return .era5 }
+        let clamped = max(0.0, min(maxProgress, progress))
+        let idx = max(0, min(5, Int(clamped.rounded())))
         return AppleUIEra(rawValue: idx) ?? .era5
     }
 

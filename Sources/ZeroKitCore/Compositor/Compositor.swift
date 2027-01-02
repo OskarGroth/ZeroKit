@@ -38,6 +38,9 @@ public final class Compositor {
     /// completes successfully (`.completed`), allowing canvas hosts to reset retry counters without
     /// clobbering user-supplied `onFrameCompleted` callbacks.
     public var onLiveSubmissionCompleted: (@Sendable (_ submissionID: UInt64) -> Void)?
+    /// Fired when a presented live `CAMetalDrawable` reports its hardware `presentedTime` (seconds)
+    /// along with the exact `submissionID` that encoded that drawable.
+    public var onDrawablePresented: (@Sendable (_ presentedTime: CFTimeInterval, _ submissionID: UInt64) -> Void)?
     /// When `true`, offscreen scene targets use 16-bit half-float (`.rgba16Float`) so Extended Dynamic Range
     /// (HDR) highlights and Liquid Glass specular gleams > 1.0 pass cleanly to EDR-enabled Metal drawables.
     public var enableEDR: Bool = false
@@ -266,8 +269,9 @@ public final class Compositor {
               scene.atlasGeneration == atlas.generation else {
             return nil
         }
-        let pxW = max(1, Int((Float(scene.viewportPt.width) * scene.scale).rounded()))
-        let pxH = max(1, Int((Float(scene.viewportPt.height) * scene.scale).rounded()))
+        guard let dims = Self.checkedPhysicalDimensions(for: scene, minDimension: 1) else { return nil }
+        let pxW = dims.width
+        let pxH = dims.height
         let fmt: MTLPixelFormat = enableEDR ? .rgba16Float : .bgra8Unorm
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: fmt,
@@ -731,45 +735,39 @@ public final class Compositor {
         signpostSubmissionID = timingSlot.generation
 
         #if !targetEnvironment(simulator)
-        if !presentsWithTransaction && !isIdleFinalFrame {
+        if !presentsWithTransaction {
             let ring = self.timingRing
             let submissionID = timingSlot.generation
+            let presentedHook = self.onDrawablePresented
+            let trackCadence = !isIdleFinalFrame
             drawable.addPresentedHandler { presentedDrawable in
-                let result = ring.recordPresentedWithResult(slot: timingSlot, time: presentedDrawable.presentedTime, expectedVsyncMs: expectedVsyncMs)
-                if result.recorded {
-                    ZeroKitSignposts.emitPresented(submissionID: submissionID, intervalMs: result.intervalMs)
-                    if result.missedFrames > 0 {
-                        ZeroKitSignposts.emitDropped(
-                            reason: "vsync_missed",
-                            submissionID: submissionID,
-                            missedFrames: result.missedFrames,
-                            intervalMs: result.intervalMs,
-                            vsyncMs: expectedVsyncMs
-                        )
+                if trackCadence {
+                    let result = ring.recordPresentedWithResult(slot: timingSlot, time: presentedDrawable.presentedTime, expectedVsyncMs: expectedVsyncMs)
+                    if result.recorded {
+                        ZeroKitSignposts.emitPresented(submissionID: submissionID, intervalMs: result.intervalMs)
+                        if result.missedFrames > 0 {
+                            ZeroKitSignposts.emitDropped(
+                                reason: "vsync_missed",
+                                submissionID: submissionID,
+                                missedFrames: result.missedFrames,
+                                intervalMs: result.intervalMs,
+                                vsyncMs: expectedVsyncMs
+                            )
+                        }
                     }
                 }
+                presentedHook?(presentedDrawable.presentedTime, submissionID)
+            }
+            if isIdleFinalFrame {
+                timingRing.resetPresentedBaseline()
             }
         } else {
-            // Both synchronous transaction resize and final idle frames break async presentation cadence;
+            // Synchronous transaction resize breaks async presentation cadence;
             // reset baseline so the next async presentation never produces phantom drops.
             timingRing.resetPresentedBaseline()
         }
         #else
-        if !presentsWithTransaction && !isIdleFinalFrame {
-            let result = timingRing.recordPresentedWithResult(slot: timingSlot, time: CACurrentMediaTime(), expectedVsyncMs: expectedVsyncMs)
-            if result.recorded {
-                ZeroKitSignposts.emitPresented(submissionID: timingSlot.generation, intervalMs: result.intervalMs)
-                if result.missedFrames > 0 {
-                    ZeroKitSignposts.emitDropped(
-                        reason: "vsync_missed",
-                        submissionID: timingSlot.generation,
-                        missedFrames: result.missedFrames,
-                        intervalMs: result.intervalMs,
-                        vsyncMs: expectedVsyncMs
-                    )
-                }
-            }
-        } else {
+        if presentsWithTransaction || isIdleFinalFrame {
             timingRing.resetPresentedBaseline()
         }
         #endif
@@ -865,6 +863,29 @@ public final class Compositor {
                 idlePurgeCount: idlePurgeCount
             )
         }
+        #if targetEnvironment(simulator)
+        // Simulator lacks hardware `addPresentedHandler`; report estimated presentation ONLY after
+        // successful command-buffer commit so rejected submissions never fire spurious callbacks.
+        if !presentsWithTransaction {
+            let nowT = CACurrentMediaTime()
+            if !isIdleFinalFrame {
+                let result = timingRing.recordPresentedWithResult(slot: timingSlot, time: nowT, expectedVsyncMs: expectedVsyncMs)
+                if result.recorded {
+                    ZeroKitSignposts.emitPresented(submissionID: timingSlot.generation, intervalMs: result.intervalMs)
+                    if result.missedFrames > 0 {
+                        ZeroKitSignposts.emitDropped(
+                            reason: "vsync_missed",
+                            submissionID: timingSlot.generation,
+                            missedFrames: result.missedFrames,
+                            intervalMs: result.intervalMs,
+                            vsyncMs: expectedVsyncMs
+                        )
+                    }
+                }
+            }
+            onDrawablePresented?(nowT, timingSlot.generation)
+        }
+        #endif
         handedOffInFlightToCompletion = true
         signpostSubmitted = true
         ringSlot = (ringSlot + 1) % 3
@@ -934,6 +955,7 @@ public final class Compositor {
         guard !resources.isGPUWorkSuspended, !isEncodingFrameGraph else { return nil }
         guard pixelFormat == .bgra8Unorm || pixelFormat == .rgba16Float else { return nil }
         guard widthPx >= 1, heightPx >= 1, widthPx <= 16384, heightPx <= 16384 else { return nil }
+        guard Self.checkedPhysicalDimensions(for: scene, minDimension: 1) != nil else { return nil }
         isEncodingFrameGraph = true
         defer { isEncodingFrameGraph = false }
         _ = wakeFromIdleMemoryReclaim()
@@ -1041,8 +1063,11 @@ public final class Compositor {
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
-        let pxW = max(4, Int((Float(scene.viewportPt.width) * scene.scale).rounded()))
-        let pxH = max(4, Int((Float(scene.viewportPt.height) * scene.scale).rounded()))
+        guard let dims = Self.checkedPhysicalDimensions(for: scene, minDimension: 4) else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+        let pxW = dims.width
+        let pxH = dims.height
 
         let dstTex: MTLTexture
         if let existing = cachedOffscreenDstTex, existing.width == pxW, existing.height == pxH {
@@ -1171,6 +1196,19 @@ public final class Compositor {
         return (cgImage, metrics)
     }
 
+    /// Validates and computes clamped physical pixel dimensions for an offscreen render target.
+    private static func checkedPhysicalDimensions(for scene: RenderScene, minDimension: Int) -> (width: Int, height: Int)? {
+        let rawW = Double(scene.viewportPt.width) * Double(scene.scale)
+        let rawH = Double(scene.viewportPt.height) * Double(scene.scale)
+        guard rawW.isFinite, rawH.isFinite, rawW > 0, rawH > 0, rawW <= 16384, rawH <= 16384 else {
+            return nil
+        }
+        return (
+            width: max(minDimension, min(16384, Int(rawW.rounded()))),
+            height: max(minDimension, min(16384, Int(rawH.rounded())))
+        )
+    }
+
     /// Renders `scene` into an offscreen `.rgba16Float` half-float target and reads back linear/extended
     /// `Float` RGBA channels (`4 * width * height`), enabling exact verification of HDR/EDR values `> 1.0`.
     public func encodeOffscreenHalfFloat(scene: RenderScene) throws -> (rgbaFloat: [Float], width: Int, height: Int, metrics: PerfMetrics) {
@@ -1183,8 +1221,11 @@ public final class Compositor {
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
-        let pxW = max(4, Int((scene.viewportPt.width * CGFloat(scene.scale)).rounded()))
-        let pxH = max(4, Int((scene.viewportPt.height * CGFloat(scene.scale)).rounded()))
+        guard let dims = Self.checkedPhysicalDimensions(for: scene, minDimension: 4) else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+        let pxW = dims.width
+        let pxH = dims.height
 
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float,
@@ -2733,28 +2774,100 @@ public final class Compositor {
             }
         }
 
-        // 2. 3D Media Cards helper (batched when consecutive cards share textures)
+        // 2. 3D Media Cards helper (v2: bounded 8-slot multi-texture batching; v1: legacy 176-byte single-texture fallback for external ShaderLibraryOverride)
+        struct CardInstanceGPUv1 {
+            var rect: SIMD4<Float>
+            var clipRect: SIMD4<Float>
+            var uvRect: SIMD4<Float>
+            var borderColor: SIMD4<Float>
+            var tintColor: SIMD4<Float>
+            var params0: SIMD4<Float>
+            var params1: SIMD4<Float>
+            var params2: SIMD4<Float>
+            var params3: SIMD4<Float>
+            var params4: SIMD4<Float>
+            var xform: SIMD4<Float>
+        }
         let cards = scene.layerCards[layerIdx]
         let cardBaseIdx = staging.cardStarts[layerIdx]
+        let cardPtr = staging.cardBuffer.contents().assumingMemoryBound(to: CardInstanceGPU.self)
+        let useV2CardBatching = resources.cardShaderInterfaceVersion >= 2
         func encodeCardRange(_ subRange: Range<Int>) {
             guard !subRange.isEmpty, let cardPSO = resources.cardPipeline(for: pixelFormat) else { return }
             enc.setRenderPipelineState(cardPSO)
             enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+            let fallback = resources.fallbackTexture
+            if !useV2CardBatching {
+                // Chunk legacy v1 batches to <= 23 instances (23 * 176B = 4048B <= 4096B)
+                // so `setVertexBytes` always succeeds with zero dynamic buffer allocations.
+                let maxV1Chunk = max(1, 4096 / MemoryLayout<CardInstanceGPUv1>.stride)
+                var i = subRange.lowerBound
+                while i < subRange.upperBound {
+                    let first = cards[i]
+                    var j = i + 1
+                    while j < subRange.upperBound &&
+                            (j - i) < maxV1Chunk &&
+                            cards[j].rgbaTexture === first.rgbaTexture &&
+                            cards[j].videoYTexture === first.videoYTexture &&
+                            cards[j].videoCbCrTexture === first.videoCbCrTexture {
+                        j += 1
+                    }
+                    let legacyBatch: [CardInstanceGPUv1] = (i..<j).map { idx in
+                        let c = cardPtr[cardBaseIdx + idx]
+                        return CardInstanceGPUv1(
+                            rect: c.rect, clipRect: c.clipRect, uvRect: c.uvRect,
+                            borderColor: c.borderColor, tintColor: c.tintColor,
+                            params0: c.params0, params1: c.params1, params2: c.params2,
+                            params3: c.params3, params4: c.params4, xform: c.xform
+                        )
+                    }
+                    legacyBatch.withUnsafeBytes { raw in
+                        guard let base = raw.baseAddress else { return }
+                        enc.setVertexBytes(base, length: raw.count, index: 0)
+                        enc.setFragmentTexture(first.rgbaTexture ?? fallback, index: 0)
+                        enc.setFragmentTexture(first.videoYTexture ?? fallback, index: 1)
+                        enc.setFragmentTexture(first.videoCbCrTexture ?? fallback, index: 2)
+                        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: legacyBatch.count)
+                        draws += 1
+                    }
+                    i = j
+                }
+                return
+            }
+            var slotTextures: [MTLTexture?] = Array(repeating: nil, count: 8)
             var i = subRange.lowerBound
             while i < subRange.upperBound {
                 let first = cards[i]
-                var j = i + 1
+                var usedSlots = 0
+                for s in 0..<8 { slotTextures[s] = fallback }
+                var j = i
                 while j < subRange.upperBound &&
-                        cards[j].rgbaTexture === first.rgbaTexture &&
                         cards[j].videoYTexture === first.videoYTexture &&
                         cards[j].videoCbCrTexture === first.videoCbCrTexture {
+                    let tex = cards[j].rgbaTexture ?? fallback
+                    var assignedSlot: Int? = nil
+                    for s in 0..<usedSlots {
+                        if slotTextures[s] === tex {
+                            assignedSlot = s
+                            break
+                        }
+                    }
+                    if let slot = assignedSlot {
+                        cardPtr[cardBaseIdx + j].texMeta.x = UInt32(slot)
+                    } else if usedSlots < 8 {
+                        slotTextures[usedSlots] = tex
+                        cardPtr[cardBaseIdx + j].texMeta.x = UInt32(usedSlots)
+                        usedSlots += 1
+                    } else {
+                        break
+                    }
                     j += 1
                 }
                 let byteOffset = (cardBaseIdx + i) * MemoryLayout<CardInstanceGPU>.stride
                 enc.setVertexBuffer(staging.cardBuffer, offset: byteOffset, index: 0)
-                enc.setFragmentTexture(first.rgbaTexture ?? resources.fallbackTexture, index: 0)
-                enc.setFragmentTexture(first.videoYTexture ?? resources.fallbackTexture, index: 1)
-                enc.setFragmentTexture(first.videoCbCrTexture ?? resources.fallbackTexture, index: 2)
+                enc.setFragmentTextures(slotTextures, range: 0..<8)
+                enc.setFragmentTexture(first.videoYTexture ?? fallback, index: 8)
+                enc.setFragmentTexture(first.videoCbCrTexture ?? fallback, index: 9)
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: j - i)
                 draws += 1
                 i = j

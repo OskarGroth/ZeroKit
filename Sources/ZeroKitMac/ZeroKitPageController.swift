@@ -83,6 +83,9 @@ public struct ScrollIndicatorState: Equatable, Sendable {
     public var viewportExtent: Float
     public var topInsetPt: CGFloat
     public var bottomInsetPt: CGFloat
+    /// Distance in points from the trailing edge (right in LTR, left in RTL) reserved for trailing chrome
+    /// such as an inspector or side panel, shifting the overlay scrollbar track, knob, and hit area inward.
+    public var trailingInsetPt: CGFloat
 
     public init(
         offset: Float,
@@ -91,11 +94,30 @@ public struct ScrollIndicatorState: Equatable, Sendable {
         topInsetPt: CGFloat = 0,
         bottomInsetPt: CGFloat = 0
     ) {
+        self.init(
+            offset: offset,
+            contentExtent: contentExtent,
+            viewportExtent: viewportExtent,
+            topInsetPt: topInsetPt,
+            bottomInsetPt: bottomInsetPt,
+            trailingInsetPt: 0
+        )
+    }
+
+    public init(
+        offset: Float,
+        contentExtent: Float,
+        viewportExtent: Float,
+        topInsetPt: CGFloat = 0,
+        bottomInsetPt: CGFloat = 0,
+        trailingInsetPt: CGFloat
+    ) {
         self.offset = offset
         self.contentExtent = contentExtent
         self.viewportExtent = viewportExtent
         self.topInsetPt = topInsetPt
         self.bottomInsetPt = bottomInsetPt
+        self.trailingInsetPt = trailingInsetPt
     }
 
     public init(
@@ -105,11 +127,30 @@ public struct ScrollIndicatorState: Equatable, Sendable {
         topInsetPt: CGFloat = 0,
         bottomInsetPt: CGFloat = 0
     ) {
+        self.init(
+            offset: offset,
+            contentExtent: contentExtent,
+            viewportExtent: viewportExtent,
+            topInsetPt: topInsetPt,
+            bottomInsetPt: bottomInsetPt,
+            trailingInsetPt: 0
+        )
+    }
+
+    public init(
+        offset: CGFloat,
+        contentExtent: CGFloat,
+        viewportExtent: CGFloat,
+        topInsetPt: CGFloat = 0,
+        bottomInsetPt: CGFloat = 0,
+        trailingInsetPt: CGFloat
+    ) {
         self.offset = Float(offset)
         self.contentExtent = Float(contentExtent)
         self.viewportExtent = Float(viewportExtent)
         self.topInsetPt = topInsetPt
         self.bottomInsetPt = bottomInsetPt
+        self.trailingInsetPt = trailingInsetPt
     }
 }
 
@@ -227,7 +268,18 @@ public extension ZeroKitPointerInputHandling {
 /// Optional trackpad/wheel scroll, pinch-zoom, scroll-to-visible, and overlay scrollbar capabilities.
 @MainActor
 public protocol ZeroKitScrollInputHandling: AnyObject {
+    /// Handles vertical scroll input from trackpad or mouse wheel.
+    ///
+    /// - Parameter deltaY: Already sign-normalized by `ZeroKitCanvasView` from `NSEvent.scrollingDeltaY`
+    ///   (honoring the user's macOS Natural vs. Traditional scrolling preference): positive `deltaY` scrolls
+    ///   downward (increases `ScrollAxisState.offset`). Pass `delta: deltaY` directly into
+    ///   `ScrollAxisState.applyScrollInput` — do **not** negate it again.
     func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize)
+    /// Handles horizontal scroll input inside a registered horizontal scroll zone.
+    ///
+    /// - Parameter deltaX: Already sign-normalized by `ZeroKitCanvasView` from `NSEvent.scrollingDeltaX`
+    ///   (positive `deltaX` scrolls right / increases `ScrollAxisState.offset`). Pass `delta: deltaX`
+    ///   directly (or scaled by `-1` only for explicit RTL layout inversion).
     func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize)
     func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double)
     func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool
@@ -607,6 +659,10 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
             isDiscrete: !isPrecise && phase == [] && momentumPhase == [],
             viewportPt: viewportPt
         )
+    }
+
+    internal func setPointerLocationForPinch(_ pointPt: CGPoint) {
+        lastPointerPt = pointPt
     }
 
     public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {

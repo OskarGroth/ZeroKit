@@ -1344,7 +1344,11 @@ private func runAgentInspect(args: [String]) throws {
         customAction: { op, act, ctx in
             guard let controller = ctx.controller as? ShowcaseController else { return nil }
             if op == "set_era" {
-                let era = Float(act["era"] as? Double ?? 5.0)
+                let rawEra = act["era"] as? Double ?? 5.0
+                guard rawEra.isFinite && rawEra >= 0.0 && rawEra <= Double(AppleUIEra.maxProgress) else {
+                    return ["op": "set_era", "ok": false, "reason": "invalidEra"]
+                }
+                let era = Float(rawEra)
                 let sync = (act["sync"] as? Bool) ?? false
                 controller.lab12TimeMachine.eraProgress = era
                 controller.lab12TimeMachine.temporalVortexEnabled = sync
@@ -1353,14 +1357,29 @@ private func runAgentInspect(args: [String]) throws {
                 return ["op": "set_era", "era": Double(era), "sync": sync, "ok": true]
             }
             if op == "record", (act["eraFrom"] != nil || act["eraTo"] != nil) {
+                if act["output"] != nil || act["movie"] != nil || act["path"] != nil {
+                    return ["op": "record", "ok": false, "reason": "eraRecordSupportsDirOnly"]
+                }
                 guard let dir = act["dir"] as? String, !dir.isEmpty else {
                     return ["op": "record", "ok": false, "reason": "missingDir"]
                 }
                 let frames = max(1, min(1800, act["frames"] as? Int ?? 60))
-                let dt = Float(act["dt"] as? Double ?? (1.0 / 30.0))
-                let recScale = Float(act["scale"] as? Double ?? Double(ctx.defaultScale))
+                let rawDt = act["dt"] as? Double ?? (1.0 / 30.0)
+                let dt = Float((rawDt.isFinite && rawDt >= 1e-4 && rawDt <= 1.0) ? rawDt : (1.0 / 30.0))
+                let rawScale = act["scale"] as? Double ?? Double(ctx.defaultScale)
+                guard rawScale.isFinite && rawScale >= 1.0 && rawScale <= 3.0 else {
+                    return ["op": "record", "ok": false, "reason": "invalidScale"]
+                }
+                let recScale = Float(rawScale)
                 let eraFrom = act["eraFrom"] as? Double
                 let eraTo = act["eraTo"] as? Double
+                let maxEra = Double(AppleUIEra.maxProgress)
+                if let ef = eraFrom, !(ef.isFinite && ef >= 0.0 && ef <= maxEra) {
+                    return ["op": "record", "ok": false, "reason": "invalidEraFrom"]
+                }
+                if let et = eraTo, !(et.isFinite && et >= 0.0 && et <= maxEra) {
+                    return ["op": "record", "ok": false, "reason": "invalidEraTo"]
+                }
                 let syncEra = (act["syncEra"] as? Bool) ?? false
                 let fromX = act["fromX"] as? Double
                 let fromY = act["fromY"] as? Double
@@ -1385,8 +1404,9 @@ private func runAgentInspect(args: [String]) throws {
                     _ = controller.step(dt: dt, viewportPt: ctx.canvas.bounds.size, now: ctx.simTime)
                     ctx.snapshot = try ctx.canvas.captureHeadlessSnapshot(scaleOverride: recScale)
                     try ctx.writeFramePNG(ctx.snapshot.image, to: dir)
+                    ctx.totalRecordedFrames += 1
                 }
-                return ["op": "record", "frames": frames, "totalFrames": ctx.recordFrameIndex, "ok": true]
+                return ["op": "record", "frames": frames, "totalFrames": ctx.totalRecordedFrames, "ok": true]
             }
             return nil
         },

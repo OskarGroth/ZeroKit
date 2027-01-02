@@ -535,6 +535,7 @@ public struct BackdropConfig: Equatable, Sendable {
     public var params3: SIMD4<Float>
     public var params4: SIMD4<Float>
     public var xform: SIMD4<Float>      // pivotPx.xy, sinA, cosA (default 0,0,0,1)
+    public var texMeta: SIMD4<UInt32>   // x: rgbaTextureSlot (0..7) for multi-texture card batching
 
     public init(
         rect: SIMD4<Float>,
@@ -547,7 +548,8 @@ public struct BackdropConfig: Equatable, Sendable {
         params2: SIMD4<Float>,
         params3: SIMD4<Float>,
         params4: SIMD4<Float>,
-        xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)
+        xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1),
+        texMeta: SIMD4<UInt32> = .zero
     ) {
         self.rect = rect
         self.clipRect = clipRect
@@ -560,6 +562,7 @@ public struct BackdropConfig: Equatable, Sendable {
         self.params3 = params3
         self.params4 = params4
         self.xform = xform
+        self.texMeta = texMeta
     }
 }
 
@@ -1052,7 +1055,10 @@ public struct HitRegion: Sendable {
     public let roleDescription: String?
     public let bodyPivotPt: CGPoint
     public let bodyAngleRad: Float
-    public let bodyScale: Float
+    public internal(set) var bodyScale: Float
+    /// Un-collapsed composed rigid-body scale preserved for fail-closed redaction bounds even when
+    /// `bodyScale` collapses to `0.0` at `finishScene()` for hit-testing (`<= 0.001`).
+    public let rawBodyScale: Float
     /// Optional local-space (pre-rigid-body-transform) clip rect preserved through rotation.
     public let localClipRectPt: CGRect?
     /// Optional corner radius override for `RenderContext.drawsDefaultFocusRing` (`nil` = auto).
@@ -1135,7 +1141,9 @@ public struct HitRegion: Sendable {
         self.roleDescription = roleDescription
         self.bodyPivotPt = bodyPivotPt
         self.bodyAngleRad = bodyAngleRad
-        self.bodyScale = bodyScale.isFinite ? max(0, bodyScale) : 1.0
+        let safeScale = bodyScale.isFinite ? max(0, bodyScale) : 1.0
+        self.bodyScale = safeScale
+        self.rawBodyScale = safeScale
         self.localClipRectPt = localClipRectPt
         self.focusRingCornerRadiusPt = focusRingCornerRadiusPt
         self.suppressDefaultFocusRing = suppressDefaultFocusRing
@@ -1150,19 +1158,20 @@ public struct HitRegion: Sendable {
     }
 
     /// Exact point hit-test accounting for optional 2D rigid-body rotation + uniform scale (`bodyAngleRad`, `bodyScale` around `bodyPivotPt`) and local rotated clipping.
+    /// Uses Metal's exact `1e-5` similarity threshold (`abs(mSin) > 1e-5 || abs(mCos - 1.0) > 1e-5`).
     public func containsScreenPoint(_ pointPt: CGPoint) -> Bool {
         guard bodyScale > 0.001 else { return false }
-        let hasAngle = abs(bodyAngleRad) > 1e-5
-        let hasScale = abs(bodyScale - 1.0) > 1e-4
-        if !hasAngle && !hasScale {
+        let mSin = sinf(bodyAngleRad) * bodyScale
+        let mCos = cosf(bodyAngleRad) * bodyScale
+        if abs(mSin) <= 1e-5 && abs(mCos - 1.0) <= 1e-5 {
             if let lc = localClipRectPt, !lc.contains(pointPt) { return false }
             return rectPt.contains(pointPt)
         }
         let invScale: Float = 1.0 / bodyScale
         let dx = Float(pointPt.x - bodyPivotPt.x) * invScale
         let dy = Float(pointPt.y - bodyPivotPt.y) * invScale
-        let c = hasAngle ? cosf(-bodyAngleRad) : 1.0
-        let s = hasAngle ? sinf(-bodyAngleRad) : 0.0
+        let c = cosf(-bodyAngleRad)
+        let s = sinf(-bodyAngleRad)
         let localPt = CGPoint(
             x: bodyPivotPt.x + CGFloat(dx * c - dy * s),
             y: bodyPivotPt.y + CGFloat(dx * s + dy * c)
@@ -1174,41 +1183,37 @@ public struct HitRegion: Sendable {
     /// Screen-space center of this hit region after any 2D rigid-body rotation and uniform scale.
     public var screenCenterPt: CGPoint {
         let mid = CGPoint(x: rectPt.midX, y: rectPt.midY)
-        let hasAngle = abs(bodyAngleRad) > 1e-5
-        let hasScale = abs(bodyScale - 1.0) > 1e-4
-        if !hasAngle && !hasScale { return mid }
-        let dx = Float(mid.x - bodyPivotPt.x) * bodyScale
-        let dy = Float(mid.y - bodyPivotPt.y) * bodyScale
-        let c = hasAngle ? cosf(bodyAngleRad) : 1.0
-        let s = hasAngle ? sinf(bodyAngleRad) : 0.0
+        let mSin = sinf(bodyAngleRad) * bodyScale
+        let mCos = cosf(bodyAngleRad) * bodyScale
+        if abs(mSin) <= 1e-5 && abs(mCos - 1.0) <= 1e-5 { return mid }
+        let dx = mid.x - bodyPivotPt.x
+        let dy = mid.y - bodyPivotPt.y
+        let c = CGFloat(mCos)
+        let s = CGFloat(mSin)
         return CGPoint(
-            x: bodyPivotPt.x + CGFloat(dx * c - dy * s),
-            y: bodyPivotPt.y + CGFloat(dx * s + dy * c)
+            x: bodyPivotPt.x + dx * c - dy * s,
+            y: bodyPivotPt.y + dx * s + dy * c
         )
     }
 
     /// Screen-space axis-aligned bounding box of this hit region after any 2D rigid-body rotation & uniform scale (used by VoiceOver/AX frames).
-    public var screenBoundingRectPt: CGRect {
-        guard bodyScale > 0.001 else { return .zero }
-        let effectiveLocalRect: CGRect
-        if let lc = localClipRectPt {
-            let inter = rectPt.intersection(lc)
-            if inter.isNull || inter.isEmpty { return .zero }
-            effectiveLocalRect = inter
-        } else {
-            effectiveLocalRect = rectPt
-        }
-        let hasAngle = abs(bodyAngleRad) > 1e-5
-        let hasScale = abs(bodyScale - 1.0) > 1e-4
-        if !hasAngle && !hasScale { return effectiveLocalRect }
-        let sc = CGFloat(bodyScale)
-        let c = (hasAngle ? CGFloat(cosf(bodyAngleRad)) : 1.0) * sc
-        let s = (hasAngle ? CGFloat(sinf(bodyAngleRad)) : 0.0) * sc
+    /// Transforms an arbitrary local-space rect into a screen-space axis-aligned bounding box
+    /// (accounting for `withRigidBody` rotation and scale, without clipping).
+    /// Matches `ZeroKitShaders.swift` (`abs(xform.z) > 1e-5 || abs(xform.w - 1.0) > 1e-5`) bit-for-bit.
+    private func transformLocalRectToScreenBounds(_ localRect: CGRect, effectiveScale: Float? = nil, forceTransform: Bool = false) -> CGRect {
+        let sVal = effectiveScale ?? bodyScale
+        let minScale: Float = (effectiveScale != nil) ? 0.0 : 0.001
+        guard sVal > minScale, !localRect.isNull, !localRect.isEmpty else { return .zero }
+        let mSin = sinf(bodyAngleRad) * sVal
+        let mCos = cosf(bodyAngleRad) * sVal
+        if !forceTransform && abs(mSin) <= 1e-5 && abs(mCos - 1.0) <= 1e-5 { return localRect }
+        let c = CGFloat(mCos)
+        let s = CGFloat(mSin)
         let corners = [
-            CGPoint(x: effectiveLocalRect.minX, y: effectiveLocalRect.minY),
-            CGPoint(x: effectiveLocalRect.maxX, y: effectiveLocalRect.minY),
-            CGPoint(x: effectiveLocalRect.maxX, y: effectiveLocalRect.maxY),
-            CGPoint(x: effectiveLocalRect.minX, y: effectiveLocalRect.maxY)
+            CGPoint(x: localRect.minX, y: localRect.minY),
+            CGPoint(x: localRect.maxX, y: localRect.minY),
+            CGPoint(x: localRect.maxX, y: localRect.maxY),
+            CGPoint(x: localRect.minX, y: localRect.maxY)
         ]
         var minX = CGFloat.greatestFiniteMagnitude
         var minY = CGFloat.greatestFiniteMagnitude
@@ -1225,6 +1230,41 @@ public struct HitRegion: Sendable {
             maxY = max(maxY, ry)
         }
         return CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
+    }
+
+    public var screenBoundingRectPt: CGRect {
+        guard bodyScale > 0.001 else { return .zero }
+        let effectiveLocalRect: CGRect
+        if let lc = localClipRectPt {
+            let inter = rectPt.intersection(lc)
+            if inter.isNull || inter.isEmpty { return .zero }
+            effectiveLocalRect = inter
+        } else {
+            effectiveLocalRect = rectPt
+        }
+        return transformLocalRectToScreenBounds(effectiveLocalRect)
+    }
+
+    /// Conservative screen-space bounding rectangle for fail-closed screenshot/movie redaction.
+    /// Uses the un-collapsed `rawBodyScale` (so tiny composed scales like `0.03 * 0.03 = 0.0009` on large
+    /// GPU primitives are still redacted) and unclipped `rectPt` whenever rotation, local clipping, or
+    /// sub-threshold scaling is active. Near Metal's `1e-5` linear threshold boundary, unions both
+    /// untransformed and transformed bounds to remain fail-closed against 1-ULP float drift.
+    public var conservativeRedactionRectPt: CGRect {
+        let sVal = rawBodyScale > 0 ? rawBodyScale : bodyScale
+        guard sVal > 0 else { return .zero }
+        let mSin = sinf(bodyAngleRad) * sVal
+        let mCos = cosf(bodyAngleRad) * sVal
+        var bounds = transformLocalRectToScreenBounds(rectPt, effectiveScale: sVal)
+        let nearThreshold = (abs(mSin) > 1e-6 || abs(mCos - 1.0) > 1e-6)
+            && abs(mSin) <= 2e-5 && abs(mCos - 1.0) <= 2e-5
+        if nearThreshold {
+            bounds = bounds.union(rectPt).union(transformLocalRectToScreenBounds(rectPt, effectiveScale: sVal, forceTransform: true))
+        }
+        if abs(bodyAngleRad) > 1e-5 || localClipRectPt != nil || sVal <= 0.001 || nearThreshold {
+            return bounds
+        }
+        return clipRectPt.map { bounds.intersection($0) } ?? bounds
     }
 }
 
@@ -1506,6 +1546,86 @@ public struct RenderScene {
     /// IDs & actionIDs of any sensitive (`isSecure` / `redactInInspector`) regions encountered during the frame,
     /// including under `withHitsDisabled`, so inspector click refusal guards never miss hidden/dismissing fields.
     public var inspectorRedactedRegionIDs: Set<String> = []
+    /// Non-interactive regions recorded under `withHitsDisabled` (e.g. during reveal/dismissal transitions)
+    /// so historical sensitivity registries can still redact their screen bounds even if `isSecure` was toggled off.
+    public var suppressedHitRegions: [HitRegion] = []
+    /// Set to `true` when an active sensitive editor or delegate had no resolvable geometry at capture time,
+    /// ensuring standalone `ZeroKitAgentInspect.redactScreenshotIfNeeded` fails closed instead of exporting unredacted pixels.
+    public var hasUnresolvedSensitiveGeometry: Bool = false
+
+    /// Pure-Core non-blank framebuffer check (zero AppKit/UIKit dependency) verifying that `image`
+    /// has positive dimensions and non-zero, non-uniform pixel content.
+    public static func verifyNonBlankCGImage(_ image: CGImage) -> Bool {
+        let w = image.width
+        let h = image.height
+        guard w > 0, h > 0 else { return false }
+        let sampleW = min(w, 64)
+        let sampleH = min(h, 64)
+        var rgba = [UInt8](repeating: 0, count: sampleW * sampleH * 4)
+        let ok = rgba.withUnsafeMutableBytes { buf -> Bool in
+            guard let base = buf.baseAddress,
+                  let ctx = CGContext(
+                    data: base,
+                    width: sampleW,
+                    height: sampleH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: sampleW * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+            return true
+        }
+        guard ok else { return false }
+        var nonBlack = 0
+        var minLuma = 255
+        var maxLuma = 0
+        for i in stride(from: 0, to: rgba.count, by: 4) {
+            let r = Int(rgba[i]), g = Int(rgba[i + 1]), b = Int(rgba[i + 2])
+            let l = (r * 77 + g * 150 + b * 29) >> 8
+            if l > 2 { nonBlack += 1 }
+            if l < minLuma { minLuma = l }
+            if l > maxLuma { maxLuma = l }
+        }
+        return nonBlack > 0 && (maxLuma - minLuma) > 1
+    }
+
+    /// Resolves overflow-safe, pixel-clamped scroll-edge pocket bounds for this scene (or an explicit
+    /// offscreen target pixel size). Shared by `hasActiveScrollEdgePocket` and `Compositor` so neither
+    /// can ever trap on non-finite or extreme floating-point pocket extents.
+    public func resolvedScrollEdgePocketBoundsPx(
+        targetWidthPx: Int? = nil,
+        targetHeightPx: Int? = nil
+    ) -> (minX: Int, maxX: Int, bandH: Int)? {
+        guard let pocket = scrollEdgePocket, pocket.intensity.isFinite, pocket.intensity > 0.002 else { return nil }
+        let s = scale.isFinite ? max(1.0, scale) : 1.0
+        let pxW: Int
+        let pxH: Int
+        if let tw = targetWidthPx, let th = targetHeightPx {
+            guard tw > 0, th > 0, tw <= 16384, th <= 16384 else { return nil }
+            pxW = tw
+            pxH = th
+        } else {
+            let rawW = Double(viewportPt.width) * Double(s)
+            let rawH = Double(viewportPt.height) * Double(s)
+            guard rawW.isFinite, rawH.isFinite, rawW > 0, rawH > 0, rawW <= 16384, rawH <= 16384 else { return nil }
+            pxW = max(1, min(16384, Int(rawW.rounded())))
+            pxH = max(1, min(16384, Int(rawH.rounded())))
+        }
+        guard viewportPt.width.isFinite,
+              pocket.leadingInsetPt.isFinite,
+              pocket.trailingInsetPt.isFinite,
+              pocket.pocketExtentPt.isFinite else { return nil }
+        let rawMinX = floor(Double(pocket.leadingInsetPt) * Double(s))
+        let rawMaxX = ceil((Double(viewportPt.width) - Double(pocket.trailingInsetPt)) * Double(s))
+        let rawBandH = ceil(Double(pocket.pocketExtentPt) * Double(s))
+        guard rawMinX.isFinite, rawMaxX.isFinite, rawBandH.isFinite else { return nil }
+        let minXPx = max(0, min(pxW, Int(max(-1e9, min(1e9, rawMinX)))))
+        let maxXPx = max(minXPx, min(pxW, Int(max(-1e9, min(1e9, rawMaxX)))))
+        let bandHPx = max(0, min(pxH, Int(max(-1e9, min(1e9, rawBandH)))))
+        guard maxXPx > minXPx && bandHPx > 0 else { return nil }
+        return (minXPx, maxXPx, bandHPx)
+    }
 
     public var effectiveScrollEdgePockets: [ScrollEdgePocketConfig] {
         if !scrollEdgePockets.isEmpty { return scrollEdgePockets }
@@ -1720,18 +1840,17 @@ public struct RenderScene {
         }
         guard !clipBounds.isNull, clipBounds.width > 0.5, clipBounds.height > 0.5 else { return nil }
 
-        let hasAngle = abs(region.bodyAngleRad) > 1e-5
-        let hasScale = abs(region.bodyScale - 1.0) > 1e-4
-        if !hasAngle && !hasScale {
+        let mSin = sinf(region.bodyAngleRad) * region.bodyScale
+        let mCos = cosf(region.bodyAngleRad) * region.bodyScale
+        if abs(mSin) <= 1e-5 && abs(mCos - 1.0) <= 1e-5 {
             let visible = effectiveLocalRect.intersection(clipBounds)
             guard !visible.isNull, visible.width > 0.5, visible.height > 0.5 else { return nil }
             return CGPoint(x: visible.midX, y: visible.midY)
         }
 
         // Transform the 4 local corners into screen space and clip against `clipBounds` via Sutherland-Hodgman.
-        let sc = CGFloat(region.bodyScale)
-        let c = (hasAngle ? CGFloat(cosf(region.bodyAngleRad)) : 1.0) * sc
-        let s = (hasAngle ? CGFloat(sinf(region.bodyAngleRad)) : 0.0) * sc
+        let c = CGFloat(mCos)
+        let s = CGFloat(mSin)
         let pivot = region.bodyPivotPt
         @inline(__always)
         func toScreen(_ p: CGPoint) -> CGPoint {
@@ -1923,7 +2042,7 @@ public struct RenderScene {
     }
 
     /// Deterministic JSON snapshot of the entire rendered scene for headless coding-agent verification.
-    public func dumpSceneJSON() -> String {
+    public func dumpSceneJSON(sensitivityRegistry: ZeroKitSensitivityRegistry? = nil) -> String {
         struct RectDTO: Encodable {
             let x: Double, y: Double, w: Double, h: Double
             init(_ r: CGRect) {
@@ -1958,9 +2077,13 @@ public struct RenderScene {
             let accessibilityNodes: [HitDTO]
         }
 
+        var registry = sensitivityRegistry ?? ZeroKitSensitivityRegistry()
+        registry.record(scene: self)
         let named = Dictionary(uniqueKeysWithValues: namedRectsPt.map { ($0.key, RectDTO($0.value)) })
         let axNodes = hitRegions.map { region -> HitDTO in
-            let safeValue: String? = if region.isSecure || region.redactInInspector {
+            let isSens = registry.isRecordedRegionSensitive(region)
+            let safeLabel = isSens ? "[REDACTED]" : region.label
+            let safeValue: String? = if isSens {
                 region.value.map { $0.isEmpty ? "" : String(repeating: "•", count: $0.count) }
             } else {
                 region.value
@@ -1968,7 +2091,7 @@ public struct RenderScene {
             return HitDTO(
                 id: region.id,
                 role: region.role.rawValue,
-                label: region.label,
+                label: safeLabel,
                 value: safeValue,
                 groupID: region.groupID,
                 selected: region.isSelected,

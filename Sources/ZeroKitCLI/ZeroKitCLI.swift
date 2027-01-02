@@ -33,6 +33,12 @@ struct ZeroKitCLI {
             exit(runVerify(Array(args.dropFirst())))
         case "lint":
             exit(runLint(Array(args.dropFirst())))
+        case "perf":
+            exit(runPerf(Array(args.dropFirst())))
+        case "build":
+            exit(runBuild(Array(args.dropFirst())))
+        case "ios":
+            exit(runIOS(Array(args.dropFirst())))
         case "components":
             exit(runComponents(Array(args.dropFirst())))
         case "blocks":
@@ -58,8 +64,11 @@ struct ZeroKitCLI {
           swift run zerokit diff [<Name|Slug> [<LocalFile.swift>]]                    (omitting args diffs all tracked files in zerokit.json)
           swift run zerokit components [list [--json]]                                (reusable controls + window chrome: button, slider, window-toolbar, sidebar…)
           swift run zerokit blocks [list [--json] | info <Name|Slug> | show <Name|Slug> | copy <Name|Slug> <DestDir>]
-          swift run zerokit verify [<ProjectDir>] [--json]                            (runs zerokit lint + swift test + --agent-inspect --assert-invariants)
+          swift run zerokit verify [<ProjectDir>] [--json]                            (runs zerokit lint + swift test + --agent-inspect / iOS sim build)
           swift run zerokit lint [<ProjectDir>] [--json]                              (zero-dep architecture & polarity linter; silent when clean)
+          swift run zerokit perf [--scenario glass|scroll|resize|cards|all] [--frames N] [--baseline PATH] [--save-baseline PATH] [--threshold-pct N] [--json]
+          swift run zerokit build [<ProjectDir>] [--release] [--menubar] [--name NAME] [--bundle-id ID] [--version X.Y.Z] [--build-number N] [--sign ID] [--notarize PROFILE] [--json]
+          swift run zerokit ios <doctor|sim|test|release> [<ProjectDir>] [--no-launch] [--json]
           swift run zerokit docs [quickstart | themes | shaders | input | testing | invariants | edr]
           swift run zerokit doctor [--json]
           swift run zerokit checklist
@@ -105,6 +114,38 @@ struct ZeroKitCLI {
 
     // MARK: - Executable Project Verification (`zerokit verify`)
 
+    static func runShell(_ executable: String, _ arguments: [String], cwd: URL) -> (exitCode: Int32, stdout: String, stderr: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: executable)
+        p.arguments = arguments
+        p.currentDirectoryURL = cwd
+        let outP = Pipe()
+        let errP = Pipe()
+        p.standardOutput = outP
+        p.standardError = errP
+        do {
+            try p.run()
+            let group = DispatchGroup()
+            var outD = Data()
+            var errD = Data()
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                outD = outP.fileHandleForReading.readDataToEndOfFile()
+                group.leave()
+            }
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                errD = errP.fileHandleForReading.readDataToEndOfFile()
+                group.leave()
+            }
+            p.waitUntilExit()
+            group.wait()
+            return (p.terminationStatus, String(data: outD, encoding: .utf8) ?? "", String(data: errD, encoding: .utf8) ?? "")
+        } catch {
+            return (1, "", error.localizedDescription)
+        }
+    }
+
     static func runVerify(_ args: [String]) -> Int32 {
         var asJSON = false
         var projectDirArg: String? = nil
@@ -125,38 +166,6 @@ struct ZeroKitCLI {
             ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true).standardizedFileURL
         let manifestURL = targetDir.appendingPathComponent(ZeroKitManifest.filename)
         let manifest = ZeroKitManifest.load(from: manifestURL)
-
-        func runShell(_ executable: String, _ arguments: [String], cwd: URL) -> (exitCode: Int32, stdout: String, stderr: String) {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: executable)
-            p.arguments = arguments
-            p.currentDirectoryURL = cwd
-            let outP = Pipe()
-            let errP = Pipe()
-            p.standardOutput = outP
-            p.standardError = errP
-            do {
-                try p.run()
-                let group = DispatchGroup()
-                var outD = Data()
-                var errD = Data()
-                group.enter()
-                DispatchQueue.global(qos: .userInitiated).async {
-                    outD = outP.fileHandleForReading.readDataToEndOfFile()
-                    group.leave()
-                }
-                group.enter()
-                DispatchQueue.global(qos: .userInitiated).async {
-                    errD = errP.fileHandleForReading.readDataToEndOfFile()
-                    group.leave()
-                }
-                p.waitUntilExit()
-                group.wait()
-                return (p.terminationStatus, String(data: outD, encoding: .utf8) ?? "", String(data: errD, encoding: .utf8) ?? "")
-            } catch {
-                return (1, "", error.localizedDescription)
-            }
-        }
 
         var steps: [[String: Any]] = []
         var allPassed = true
@@ -185,20 +194,22 @@ struct ZeroKitCLI {
         }
         steps.append(lintStep)
 
-        // 1. Run `swift test` in targetDir
-        let testRes = runShell("/usr/bin/env", ["swift", "test"], cwd: targetDir)
-        let testOK = (testRes.exitCode == 0)
-        if !testOK { allPassed = false }
-        var testStep: [String: Any] = [
-            "step": "swift_test",
-            "passed": testOK,
-            "exitCode": Int(testRes.exitCode),
-            "tail": String((testOK ? testRes.stdout : (testRes.stdout + "\n" + testRes.stderr)).suffix(1200))
-        ]
-        if !testOK {
-            testStep["failures"] = extractFailureLines(stdout: testRes.stdout, stderr: testRes.stderr)
+        // 1. Run `swift test` in targetDir (skip host swift test for iOS-only manifests, which verify via iOS Simulator below)
+        if manifest?.platform != "ios" {
+            let testRes = runShell("/usr/bin/env", ["swift", "test"], cwd: targetDir)
+            let testOK = (testRes.exitCode == 0)
+            if !testOK { allPassed = false }
+            var testStep: [String: Any] = [
+                "step": "swift_test",
+                "passed": testOK,
+                "exitCode": Int(testRes.exitCode),
+                "tail": String((testOK ? testRes.stdout : (testRes.stdout + "\n" + testRes.stderr)).suffix(1200))
+            ]
+            if !testOK {
+                testStep["failures"] = extractFailureLines(stdout: testRes.stdout, stderr: testRes.stderr)
+            }
+            steps.append(testStep)
         }
-        steps.append(testStep)
 
         // 2. If `zerokit.json` names a macOS app executable, run `--agent-inspect --assert-invariants`
         if let m = manifest, m.platform != "ios" {
@@ -216,6 +227,31 @@ struct ZeroKitCLI {
                 inspectStep["failures"] = extractFailureLines(stdout: inspectRes.stdout, stderr: inspectRes.stderr)
             }
             steps.append(inspectStep)
+        }
+
+        // 3. If `zerokit.json` targets iOS (`ios` or `both`), verify iOS Simulator compilation!
+        if let m = manifest, (m.platform == "ios" || m.platform == "both") {
+            let iosAppName = (m.platform == "ios") ? m.appName : "\(m.appName)IOS"
+            let simSDK = runShell("/usr/bin/xcrun", ["--sdk", "iphonesimulator", "--show-sdk-path"])
+            if simSDK.code == 0 && !simSDK.out.isEmpty {
+                let iosCode = runIOSSim(projectDir: targetDir, noLaunch: true, asJSON: false, silent: asJSON)
+                let iosOK = (iosCode == 0)
+                if !iosOK { allPassed = false }
+                steps.append([
+                    "step": "ios_simulator_build",
+                    "appName": iosAppName,
+                    "passed": iosOK,
+                    "exitCode": Int(iosCode)
+                ])
+            } else {
+                allPassed = false
+                steps.append([
+                    "step": "ios_simulator_build",
+                    "appName": iosAppName,
+                    "passed": false,
+                    "reason": "iphonesimulator SDK unavailable"
+                ])
+            }
         }
 
         if asJSON {
@@ -310,8 +346,15 @@ struct ZeroKitCLI {
         proc.standardError = pipe
         do {
             try proc.run()
+            let group = DispatchGroup()
+            var data = Data()
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                data = pipe.fileHandleForReading.readDataToEndOfFile()
+                group.leave()
+            }
             proc.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            group.wait()
             let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return (proc.terminationStatus, text)
         } catch {

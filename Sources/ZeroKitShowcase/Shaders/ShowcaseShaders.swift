@@ -11,6 +11,7 @@ import simd
 public enum ShowcaseShaderSource {
     public static let libraryOverride = ShaderLibraryOverride(
         source: ShowcaseShaderSource.source,
+        cardShaderInterfaceVersion: 2,
         precompiledDataProvider: { expectedHash in
             ShowcaseCompiledShaders.makeDispatchDataIfCurrent(expectedSourceHash: expectedHash)
         }
@@ -560,18 +561,20 @@ vertex CardVertexOut cardSurfaceVertex(
     out.params4 = inst.params4;
     out.styleAux.x = clamp(5.0 - frame.aux.x, 0.0, 5.0);
     out.styleAux.y = frame.aux.w;
+    out.texSlot = inst.texMeta.x;
     return out;
 }
 
 fragment float4 cardSurfaceFragment(
     CardVertexOut in [[stage_in]],
-    texture2d<float> rgbaTex [[texture(0)]],
-    texture2d<float> videoYTex [[texture(1)]],
-    texture2d<float> videoCbCrTex [[texture(2)]]
+    array<texture2d<float>, 8> rgbaTextures [[texture(0)]],
+    texture2d<float> videoYTex [[texture(8)]],
+    texture2d<float> videoCbCrTex [[texture(9)]]
 ) {
     if (isClippedDual(in.position.xy + in.targetOriginPx, in.localClipPos, in.clipRect)) {
         discard_fragment();
     }
+    texture2d<float> rgbaTex = rgbaTextures[min(in.texSlot, 7u)];
 
     constexpr sampler s(address::clamp_to_edge, filter::linear, mip_filter::linear);
 
