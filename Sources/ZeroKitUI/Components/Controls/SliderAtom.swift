@@ -46,6 +46,8 @@ public enum SliderAtom {
             knobWidthPt: behavior.knobWidthPt,
             label: label,
             isDragging: behavior.isDragging,
+            overscrollPt: behavior.overscrollPt,
+            velocityPtPerSec: behavior.dragVelocityPtPerSec,
             isFocused: isFocused,
             isEnabled: !behavior.isDisabled,
             state: state,

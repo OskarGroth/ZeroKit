@@ -734,12 +734,12 @@ final class DXAndEngineUpgradesTests: XCTestCase {
             expectedSubstring: "ABI mismatch"
         )
 
-        // 8. Compilable negative fixture: same 32B buffer(1) size, incompatible uniform struct member layout!
+        // 8. Compilable negative fixture: same 80B buffer(1) size, incompatible uniform struct member layout!
         assertReflectionRejection(
             override: ShaderLibraryOverride(
                 source: ZeroKitShaderSource.source + """
                 \nstruct BadFrameUniforms {
-                    uint4 a; uint4 b;
+                    uint4 a; uint4 b; uint4 c; uint4 d; uint4 e;
                 };
                 vertex TexturedQuadVertexOut badUniformCardVertex(
                     uint vid [[vertex_id]],
@@ -756,7 +756,7 @@ final class DXAndEngineUpgradesTests: XCTestCase {
                 cardVertexFunction: "badUniformCardVertex",
                 cardFragmentFunction: "texturedQuadFragment"
             ),
-            expectedSubstring: "buffer(1) struct has 2 members"
+            expectedSubstring: "buffer(1) struct has 5 members"
         )
 
         // 9. Compilable negative fixture: sampled depth2d<float> at texture(0) rejected!
@@ -1512,13 +1512,13 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         XCTAssertTrue(mainSwift.contains("NSStatusBar"))
 
         let tagDir = tmpDir.appendingPathComponent("MyTagApp", isDirectory: true)
-        let initTag = try runCLI(["init", "MyTagApp", tagDir.path, "--block", "settings", "--remote", "--ref", "v3.0.0"])
-        XCTAssertEqual(initTag.status, 0, "zerokit init --remote --ref v3.0.0 failed: \(initTag.stderr)")
+        let initTag = try runCLI(["init", "MyTagApp", tagDir.path, "--block", "settings", "--remote", "--ref", "v2.2.0"])
+        XCTAssertEqual(initTag.status, 0, "zerokit init --remote --ref v2.2.0 failed: \(initTag.stderr)")
         let tagPkg = try String(contentsOf: tagDir.appendingPathComponent("Package.swift"), encoding: .utf8)
-        XCTAssertTrue(tagPkg.contains("3.0.0"), "Expected semver 3.0.0 in Package.swift:\n\(tagPkg)")
+        XCTAssertTrue(tagPkg.contains("2.2.0"), "Expected semver 2.2.0 in Package.swift:\n\(tagPkg)")
         let v2Dir = tmpDir.appendingPathComponent("OldV21", isDirectory: true)
         let initV21 = try runCLI(["init", "OldV21", v2Dir.path, "--block", "settings", "--remote", "--ref", "v2.1.0"])
-        XCTAssertNotEqual(initV21.status, 0, "v3.0 CLI must reject incompatible v2.1.0 remote ref before writing files")
+        XCTAssertNotEqual(initV21.status, 0, "v2.2 CLI must reject incompatible v2.1.0 remote ref before writing files")
         XCTAssertFalse(fm.fileExists(atPath: v2Dir.path), "Rejected remote ref must not create destination directory")
         let initOldRef = try runCLI(["init", "MyOldApp", tmpDir.appendingPathComponent("Old").path, "--block", "settings", "--remote", "--ref", "v2.0.1"])
         XCTAssertNotEqual(initOldRef.status, 0)

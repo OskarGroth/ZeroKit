@@ -398,11 +398,26 @@ public final class ShowcaseController: ZeroKitPageController {
     public let canvasGPUWave = CanvasGPUWaveBackdrop()
     public let lab13Calendar = Calendar36kLab()
 
-    // Smooth 120Hz Liquid Glass top tab bar selection pill springs (snaps on first layout / resize)
+    // Smooth 120Hz Liquid Glass top tab bar selection pill & LiftLayer scrub springs (snaps on first layout / resize)
     private var tabPillX = Spring1D.apple(response: 0.24, dampingFraction: 0.86, initial: 0)
     private var tabPillW = Spring1D.apple(response: 0.24, dampingFraction: 0.86, initial: 0)
+    private var tabPillLift = Spring1D.apple(response: 0.18, dampingFraction: 0.84, initial: 0, epsilon: 0.003)
+    private var tabPillStretch = Spring1D.apple(response: 0.24, dampingFraction: 0.68, initial: 0, epsilon: 0.002)
     private var tabPillInitialized: Bool = false
     private var lastTabBarLayoutWidth: CGFloat = 0
+    private var lastTopNavRect: CGRect = .zero
+    private var lastTopTabRects: [CGRect] = []
+    private var lastTopNavTabs: [ShowcaseTab] = []
+    private var isScrubbingTopTabs: Bool = false
+    private var isDraggingTopTabScrub: Bool = false
+    private var topTabScrubStartPt: CGPoint = .zero
+    private var topTabScrubCenterX: CGFloat? = nil
+    private var topTabScrubOverscrollPt: CGFloat = 0
+    private var topTabScrubLastX: CGFloat = 0
+    private var topTabScrubLastTime: Double = 0
+    private var topTabScrubVelocity: Float = 0
+    private var topTabScrubPressedTab: ShowcaseTab? = nil
+    private var topTabBeforeScrub: ShowcaseTab? = nil
 
     public init(swiftUIModel: SwiftUIComparisonModel) {
         ShowcaseShaderSource.register()
@@ -575,6 +590,24 @@ public final class ShowcaseController: ZeroKitPageController {
         if tabPillInitialized {
             if tabPillX.step(dt: dt) { active = true }
             if tabPillW.step(dt: dt) { active = true }
+        }
+        let reduceMotionStep = (canvasView?.reduceMotion == true) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reduceMotionStep {
+            tabPillLift.snap(to: tabPillLift.target)
+            tabPillStretch.snap(to: 0)
+            topTabScrubVelocity = 0
+        } else {
+            let safeDt = max(0, min(0.05, dt.isFinite ? dt : 0))
+            if isDraggingTopTabScrub && abs(topTabScrubVelocity) > 0.5 {
+                let elapsed = ProcessInfo.processInfo.systemUptime - topTabScrubLastTime
+                if elapsed > 0.032 {
+                    topTabScrubVelocity *= exp(-safeDt * 18.0)
+                    if abs(topTabScrubVelocity) < 0.5 { topTabScrubVelocity = 0 }
+                    tabPillStretch.animate(to: min(1.0, abs(topTabScrubVelocity) / 900.0) * 0.14)
+                }
+            }
+            if tabPillLift.step(dt: dt) { active = true }
+            if tabPillStretch.step(dt: dt) { active = true }
         }
 
         switch activeTab {
@@ -1440,17 +1473,48 @@ public final class ShowcaseController: ZeroKitPageController {
                     selectedIdx = i
                 }
             }
+            self.lastTopNavRect = navRect
+            self.lastTopTabRects = tabRects
+            self.lastTopNavTabs = tabs
+
+            let reduceMotionActive = ctx.reduceMotion || (canvasView?.reduceMotion == true) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let anyTopTabPressed = !isModernInactive && !isModernFlatChrome && modernGlassW > 0.5 && !ctx.suppressesGlassLiftLens && (
+                isScrubbingTopTabs || tabs.contains(where: { $0.shortID == ctx.pressedElementID })
+            )
+            let liftTarget: Float = anyTopTabPressed ? 1.0 : 0.0
+            if reduceMotionActive {
+                tabPillLift.snap(to: liftTarget)
+                tabPillStretch.snap(to: 0)
+            } else {
+                tabPillLift.animate(to: liftTarget)
+                let speed = isDraggingTopTabScrub ? min(1.0, abs(topTabScrubVelocity) / 900.0) : 0.0
+                tabPillStretch.animate(to: speed * 0.14)
+            }
+            let topLift = (modernGlassW > 0.5 && !isModernFlatChrome && !ctx.suppressesGlassLiftLens)
+                ? max(0, min(1, tabPillLift.position))
+                : 0
+            let topStretchMag = (!reduceMotionActive && topLift > 0.01) ? max(-0.08, min(0.18, tabPillStretch.position)) : 0
+            let topStretch = SIMD2<Float>(1.0 + topStretchMag, max(0.86, 1.0 - topStretchMag * 0.42))
 
             // A) Modern 2026 Liquid Glass outer capsule + sliding borderless macOS 27 selection pill (fades smoothly with glassF)
+            var resolvedModernPillRect: CGRect? = nil
             if glassF > 0.01 {
                 drawModernTopCapsule(navRect, radiusPt: effCornerR, opacity: glassF)
 
-                let selTarget = tabRects[selectedIdx]
+                // On press-and-hold of an unselected tab, immediately glide the lifted lens under the cursor (1:1 macOS 27.0.1).
+                let visualIdx: Int
+                if isScrubbingTopTabs && !isDraggingTopTabScrub,
+                   let pressedTab = topTabScrubPressedTab,
+                   let pi = tabs.firstIndex(of: pressedTab) {
+                    visualIdx = pi
+                } else {
+                    visualIdx = selectedIdx
+                }
+                let selTarget = tabRects[visualIdx]
                 let relX = Float(selTarget.minX - navRect.minX)
                 let relW = Float(selTarget.width)
                 let resized = abs(navRect.width - lastTabBarLayoutWidth) > 0.5
                 lastTabBarLayoutWidth = navRect.width
-                let reduceMotionActive = ctx.reduceMotion || (canvasView?.reduceMotion == true) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 if !tabPillInitialized || resized || reduceMotionActive || unifiedF > 0.01 {
                     tabPillX.snap(to: relX)
                     tabPillW.snap(to: relW)
@@ -1460,7 +1524,7 @@ public final class ShowcaseController: ZeroKitPageController {
                     tabPillW.animate(to: relW)
                 }
 
-                if !isModernInactive {
+                if !isModernInactive && !isDraggingTopTabScrub {
                     for (i, tab) in tabs.enumerated() where i != selectedIdx {
                         if hoveredID == tab.shortID || ctx.pressedElementID == tab.shortID {
                             let isPrs = ctx.pressedElementID == tab.shortID
@@ -1483,38 +1547,47 @@ public final class ShowcaseController: ZeroKitPageController {
                     }
                 }
 
-                let pillRect = CGRect(
+                var pillRect = CGRect(
                     x: navRect.minX + CGFloat(tabPillX.position),
                     y: innerTabY,
                     width: max(28, CGFloat(tabPillW.position)),
                     height: innerTabH
                 )
-                let selPressed = ctx.pressedElementID == tabs[selectedIdx].shortID && !isModernInactive
+                if let cx = topTabScrubCenterX, isDraggingTopTabScrub {
+                    pillRect.origin.x = cx - pillRect.width * 0.5
+                }
+                resolvedModernPillRect = pillRect
+                let selPressed = (isScrubbingTopTabs || ctx.pressedElementID == tabs[selectedIdx].shortID) && !isModernInactive
                 if modernGlassW > 0.01 {
-                    // Exact calibrated macOS 27 borderless selected pill (0pt stroke, Light L=230 / Dark L=80 active; Light L=220 / Dark L=70 inactive).
-                    let pillFill: SIMD4<Float>
-                    if isModernFlatChrome {
-                        if ctx.isWindowKey && selPressed {
-                            pillFill = glassIsLight
-                                ? SIMD4<Float>(0.81, 0.81, 0.81, 1.0)
-                                : SIMD4<Float>(0.33, 0.33, 0.33, 1.0)
+                    let restAlphaScale: Float = isModernFlatChrome
+                        ? 1.0
+                        : (glassIsLight ? (1.0 - topLift) : (1.0 - topLift * (isDraggingTopTabScrub ? 0.91 : 0.78)))
+                    if restAlphaScale > 0.01 {
+                        // Exact calibrated macOS 27 borderless selected pill (0pt stroke, Light L=230 / Dark L=80 active; Light L=220 / Dark L=70 inactive).
+                        let pillFill: SIMD4<Float>
+                        if isModernFlatChrome {
+                            if ctx.isWindowKey && selPressed {
+                                pillFill = glassIsLight
+                                    ? SIMD4<Float>(0.81, 0.81, 0.81, 1.0)
+                                    : SIMD4<Float>(0.33, 0.33, 0.33, 1.0)
+                            } else {
+                                pillFill = glassIsLight
+                                    ? SIMD4<Float>(0.863, 0.863, 0.863, 1.0)
+                                    : SIMD4<Float>(0.275, 0.275, 0.275, 1.0)
+                            }
+                        } else if glassIsLight {
+                            pillFill = SIMD4<Float>(0, 0, 0, (selPressed ? 0.125 : 0.082) * restAlphaScale)
                         } else {
-                            pillFill = glassIsLight
-                                ? SIMD4<Float>(0.863, 0.863, 0.863, 1.0)
-                                : SIMD4<Float>(0.275, 0.275, 0.275, 1.0)
+                            pillFill = SIMD4<Float>(1, 1, 1, (selPressed ? 0.155 : 0.105) * restAlphaScale)
                         }
-                    } else if glassIsLight {
-                        pillFill = SIMD4<Float>(0, 0, 0, selPressed ? 0.125 : 0.082)
-                    } else {
-                        pillFill = SIMD4<Float>(1, 1, 1, selPressed ? 0.155 : 0.105)
+                        ctx.addRect(
+                            pillRect,
+                            radiusPt: Float(innerTabH * 0.5),
+                            fill: pillFill,
+                            opacity: modernGlassW,
+                            layer: .glassChrome
+                        )
                     }
-                    ctx.addRect(
-                        pillRect,
-                        radiusPt: Float(innerTabH * 0.5),
-                        fill: pillFill,
-                        opacity: modernGlassW,
-                        layer: .glassChrome
-                    )
                 }
                 if classicTopW > 0.01 {
                     // Authentic era selection pill: 1984 1-bit inverted black, 1997 sunken Platinum slate bevel, 2001 glossy Aqua blue gel
@@ -1638,7 +1711,13 @@ public final class ShowcaseController: ZeroKitPageController {
                     : (ctx.palette.isLight ? SIMD4<Float>(0.18, 0.18, 0.20, 0.96) : SIMD4<Float>(0.92, 0.94, 0.97, 0.92))
                 let snowTxt: SIMD4<Float> = isSelected ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.125, 0.125, 0.135, 0.98)
                 let textCol = modernTxt * modernGlassW + classicTxt * classicTopW + yosTxt * yosW + snowTxt * snowW
-                ctx.drawText(tab.title, xPt: tx, yPt: ty, role: role, sizePt: tabFontSize, color: textCol, clipPt: r, layer: .glassChrome)
+                if modernGlassW > 0.98 && !isModernInactive && !isModernFlatChrome {
+                    let gPrim = ctx.glassInk(.primary)
+                    let gInk = (isSelected || isHov) ? gPrim : gPrim.withOpacity(0.84)
+                    ctx.drawText(tab.title, xPt: tx, yPt: ty, role: role, sizePt: tabFontSize, ink: gInk, clipPt: r, layer: .glassChrome)
+                } else {
+                    ctx.drawText(tab.title, xPt: tx, yPt: ty, role: role, sizePt: tabFontSize, color: textCol, clipPt: r, layer: .glassChrome)
+                }
                 ctx.registerHit(HitRegion(
                     id: tab.shortID,
                     rectPt: r,
@@ -1648,6 +1727,25 @@ public final class ShowcaseController: ZeroKitPageController {
                     groupID: "nav_tabs",
                     isSelected: isSelected
                 ))
+            }
+
+            // D) Authentic macOS 27.0.1 lifted refractive `LiftLayer` droplet on press & drag-scrub
+            if topLift > 0.004, let basePill = resolvedModernPillRect {
+                let expandX: CGFloat = (3.5 + 3.84) * CGFloat(topLift)
+                let expandY: CGFloat = (3.5 + 2.30) * CGFloat(topLift)
+                var lensRect = basePill.insetBy(dx: -expandX, dy: -expandY)
+                if abs(topStretch.x - 1.0) > 0.001 || abs(topStretch.y - 1.0) > 0.001 {
+                    let nw = lensRect.width * CGFloat(topStretch.x)
+                    let nh = lensRect.height * CGFloat(topStretch.y)
+                    lensRect = CGRect(x: lensRect.midX - nw * 0.5, y: lensRect.midY - nh * 0.5, width: nw, height: nh)
+                }
+                ctx.addLiftLens(
+                    lensRect,
+                    radiusPt: Float(lensRect.height * 0.5),
+                    style: .selectionPill,
+                    lift: topLift,
+                    layer: .glassChrome
+                )
             }
         }
     }
@@ -3746,40 +3844,18 @@ public final class ShowcaseController: ZeroKitPageController {
 
             // Draggable Knob (authentic macOS slider knob: square 0pt in 1984, 2pt bevel in 1997, downward tick thumb in 2009 Snow Leopard, circular h/2 elsewhere!)
             let knobX = trackR.minX + frac * trackW
-            let knobW: CGFloat = isSnowScrub ? 15 : (isDraggingEraScrubber ? 26 : 18)
+            let knobW: CGFloat = isSnowScrub ? 15 : (isDraggingEraScrubber ? 25 : 18)
             let knobH: CGFloat = isSnowScrub ? 15 : (isDraggingEraScrubber ? 20 : 18)
             let knobR = CGRect(x: knobX - knobW * 0.5, y: trackR.midY - knobH * 0.5, width: knobW, height: knobH)
             let knobCornerR = ksw.w84 * 0.0 + ksw.w97 * 2.0 + (ksw.w01 + ksw.w07 + ksw.w12 + ksw.w14 + ksw.w26) * Float(knobH * 0.5)
             let effKnobEra = ctx.lockModernChrome ? AppleUIEra.maxProgress : eraProgress
-            if isDraggingEraScrubber && effKnobEra > 4.5 {
-                // Era Scrubber sits on `.shellOverlay` (post-sceneTex), so back the lifted glass knob with a soft
-                // frosted capsule + attenuated clear glass lens (matching MacOSControls post-scene LiftLayer)
-                // instead of opacity: 1.0 raw sceneTex refraction that punches a dark hole through the frosted bar.
-                let liftR = Float(knobH * 0.5)
-                ctx.addSoftShadow(
+            if isDraggingEraScrubber && effKnobEra > 4.5 && !ctx.suppressesGlassLiftLens && !ctx.reduceTransparency {
+                // Authentic Pass 1.75 ROI lifted clear glass slider lens over the `.shellOverlay` Era Scrubber track!
+                ctx.addLiftLens(
                     knobR,
-                    radiusPt: liftR,
-                    sigmaPt: ctx.palette.isLight ? 5.0 : 4.6,
-                    offsetYPt: 2.0,
-                    color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.16 : 0.36),
-                    layer: scrubLayer
-                )
-                let frostedBack = ctx.palette.isLight
-                    ? SIMD4<Float>(1.0, 1.0, 1.0, 0.58)
-                    : SIMD4<Float>(0.88, 0.90, 0.94, 0.36)
-                ctx.addRect(
-                    knobR,
-                    radiusPt: liftR,
-                    fill: frostedBack,
-                    continuous: true,
-                    layer: scrubLayer,
-                    bypassStyleTransform: true
-                )
-                ctx.addClearGlassLens(
-                    knobR,
-                    radiusPt: liftR,
-                    strength: 0.9,
-                    opacity: ctx.palette.isLight ? 0.34 : 0.44,
+                    radiusPt: Float(knobH * 0.5),
+                    style: .sliderKnob,
+                    lift: 1.0,
                     layer: scrubLayer
                 )
             } else if isSnowScrub {
@@ -4806,6 +4882,32 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             return false
         }
+        // Top Liquid Glass tab bar press + drag-to-scrub (macOS 27 LiftLayer gliding droplet)
+        if !showTelemetryPopover,
+           !windowShatter.isActive,
+           eraProgress >= 4.5,
+           !lastTopNavRect.isEmpty,
+           lastTopTabRects.count == lastTopNavTabs.count,
+           lastTopNavRect.contains(pointPt) {
+            var hitIdx: Int? = nil
+            for (i, r) in lastTopTabRects.enumerated() where r.contains(pointPt) {
+                hitIdx = i
+                break
+            }
+            if let idx = hitIdx {
+                isScrubbingTopTabs = true
+                isDraggingTopTabScrub = false
+                topTabBeforeScrub = activeTab
+                topTabScrubPressedTab = lastTopNavTabs[idx]
+                topTabScrubStartPt = pointPt
+                topTabScrubCenterX = nil
+                topTabScrubOverscrollPt = 0
+                topTabScrubLastX = pointPt.x
+                topTabScrubLastTime = ProcessInfo.processInfo.systemUptime
+                topTabScrubVelocity = 0
+                return true
+            }
+        }
         // Universal 120Hz draggable scrollbar knob hit-testing (checked BEFORE cards/cells/text!)
         if let sbs = canvasView?.lastScene?.scrollbars {
             for (id, geom) in sbs {
@@ -4951,6 +5053,65 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             return
         }
+        if isScrubbingTopTabs && pointPt.x.isFinite && lastTopTabRects.count == lastTopNavTabs.count && !lastTopTabRects.isEmpty {
+            if !isDraggingTopTabScrub && abs(pointPt.x - topTabScrubStartPt.x) >= 3.0 {
+                isDraggingTopTabScrub = true
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            let dt = max(0.004, now - topTabScrubLastTime)
+            let instVel = Float((pointPt.x - topTabScrubLastX) / CGFloat(dt))
+            let clampedVel = max(-2400, min(2400, instVel.isFinite ? instVel : 0))
+            topTabScrubVelocity = topTabScrubVelocity * 0.45 + clampedVel * 0.55
+            topTabScrubLastX = pointPt.x
+            topTabScrubLastTime = now
+            if isDraggingTopTabScrub {
+                let minCenter = lastTopTabRects.map(\.midX).min() ?? lastTopNavRect.minX
+                let maxCenter = lastTopTabRects.map(\.midX).max() ?? lastTopNavRect.maxX
+                let clampedCenter: CGFloat
+                if pointPt.x < minCenter {
+                    topTabScrubOverscrollPt = -10.0 * (1.0 - exp(-(minCenter - pointPt.x) / 28.0))
+                    clampedCenter = minCenter
+                } else if pointPt.x > maxCenter {
+                    topTabScrubOverscrollPt = 10.0 * (1.0 - exp(-(pointPt.x - maxCenter) / 28.0))
+                    clampedCenter = maxCenter
+                } else {
+                    topTabScrubOverscrollPt = 0
+                    clampedCenter = pointPt.x
+                }
+                topTabScrubCenterX = clampedCenter + topTabScrubOverscrollPt
+                var bestIdx = 0
+                var bestDist = CGFloat.greatestFiniteMagnitude
+                for (i, r) in lastTopTabRects.enumerated() {
+                    let d = abs(pointPt.x - r.midX)
+                    if d < bestDist { bestDist = d; bestIdx = i }
+                }
+                let targetTab = lastTopNavTabs[bestIdx]
+                if activeTab != targetTab {
+                    let savedScrub = isScrubbingTopTabs
+                    let savedDrag = isDraggingTopTabScrub
+                    let savedCenter = topTabScrubCenterX
+                    let savedBefore = topTabBeforeScrub
+                    let savedPressed = topTabScrubPressedTab
+                    let savedStart = topTabScrubStartPt
+                    let savedLastX = topTabScrubLastX
+                    let savedLastT = topTabScrubLastTime
+                    let savedVel = topTabScrubVelocity
+                    let savedOver = topTabScrubOverscrollPt
+                    switchTab(targetTab)
+                    isScrubbingTopTabs = savedScrub
+                    isDraggingTopTabScrub = savedDrag
+                    topTabScrubCenterX = savedCenter
+                    topTabBeforeScrub = savedBefore
+                    topTabScrubPressedTab = savedPressed
+                    topTabScrubStartPt = savedStart
+                    topTabScrubLastX = savedLastX
+                    topTabScrubLastTime = savedLastT
+                    topTabScrubVelocity = savedVel
+                    topTabScrubOverscrollPt = savedOver
+                }
+            }
+            return
+        }
         if isDraggingGlassCard {
             glassCardOffset = CGPoint(
                 x: glassCardDragStartOffset.x + (pointPt.x - glassCardDragStartPt.x),
@@ -5027,6 +5188,33 @@ public final class ShowcaseController: ZeroKitPageController {
                 let targetID = origHitID ?? canvasView?.lastScene?.hitTest(pointPt: pointPt)?.id
                 if let tid = targetID {
                     handleAction(id: tid, pointPt: pointPt, modifiers: pendingShatterClickModifiers, clickCount: pendingShatterClickCount)
+                }
+            }
+            return
+        }
+        if isScrubbingTopTabs {
+            let wasDragging = isDraggingTopTabScrub
+            let tapTab = topTabScrubPressedTab
+            let releasedCenterX = topTabScrubCenterX
+            isScrubbingTopTabs = false
+            isDraggingTopTabScrub = false
+            topTabScrubCenterX = nil
+            topTabScrubOverscrollPt = 0
+            topTabScrubVelocity = 0
+            topTabScrubPressedTab = nil
+            topTabBeforeScrub = nil
+            if wasDragging, let cx = releasedCenterX, !lastTopNavRect.isEmpty {
+                let relX = Float(cx - CGFloat(tabPillW.position) * 0.5 - lastTopNavRect.minX)
+                if relX.isFinite {
+                    tabPillX.snap(to: relX)
+                }
+            }
+            if !wasDragging, let tapTab,
+               let idx = lastTopNavTabs.firstIndex(of: tapTab),
+               lastTopTabRects.indices.contains(idx),
+               lastTopTabRects[idx].insetBy(dx: -6, dy: -8).contains(pointPt) {
+                if activeTab != tapTab {
+                    switchTab(tapTab)
                 }
             }
             return
@@ -5120,6 +5308,24 @@ public final class ShowcaseController: ZeroKitPageController {
         activeScrollbarDrag = nil
         draggingEditorID = nil
         isDraggingEraScrubber = false
+        let topTabRollback = isScrubbingTopTabs ? topTabBeforeScrub : nil
+        let releasedTopCenterX = isDraggingTopTabScrub ? topTabScrubCenterX : nil
+        isScrubbingTopTabs = false
+        isDraggingTopTabScrub = false
+        topTabScrubCenterX = nil
+        topTabScrubOverscrollPt = 0
+        topTabScrubVelocity = 0
+        topTabScrubPressedTab = nil
+        topTabBeforeScrub = nil
+        if let cx = releasedTopCenterX, !lastTopNavRect.isEmpty {
+            let relX = Float(cx - CGFloat(tabPillW.position) * 0.5 - lastTopNavRect.minX)
+            if relX.isFinite {
+                tabPillX.snap(to: relX)
+            }
+        }
+        if let rollback = topTabRollback, activeTab != rollback {
+            switchTab(rollback)
+        }
         lab3Markdown.handlePointerUp()
         lab6Grid.handlePointerUp()
         lab7Motion.cancelLiveDrag()
@@ -5333,6 +5539,27 @@ public final class ShowcaseController: ZeroKitPageController {
     public func handleKeyDown(_ event: KeyEvent) -> Bool {
         // A live control drag owns Escape before any overlay, popover, or menu.
         if event.keyCode == 53 {
+            if isScrubbingTopTabs {
+                let rollback = topTabBeforeScrub
+                let releasedTopCenterX = isDraggingTopTabScrub ? topTabScrubCenterX : nil
+                isScrubbingTopTabs = false
+                isDraggingTopTabScrub = false
+                topTabScrubCenterX = nil
+                topTabScrubOverscrollPt = 0
+                topTabScrubVelocity = 0
+                topTabScrubPressedTab = nil
+                topTabBeforeScrub = nil
+                if let cx = releasedTopCenterX, !lastTopNavRect.isEmpty {
+                    let relX = Float(cx - CGFloat(tabPillW.position) * 0.5 - lastTopNavRect.minX)
+                    if relX.isFinite {
+                        tabPillX.snap(to: relX)
+                    }
+                }
+                if let rollback, activeTab != rollback {
+                    switchTab(rollback)
+                }
+                return true
+            }
             switch activeTab {
             case .macOSControls: if lab11Controls.cancelLiveDrag() { return true }
             case .timeMachine: if lab12TimeMachine.cancelLiveDrag() { return true }

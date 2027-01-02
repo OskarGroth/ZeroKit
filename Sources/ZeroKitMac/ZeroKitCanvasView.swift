@@ -710,7 +710,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             behindWindowLuma: resolvedBehindWindowLumaState().luma,
             adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
-            pressedElementID: pressedElementID
+            pressedElementID: pressedElementID,
+            pointerPositionPt: pointerPt
         )
         tempCtx.activeModalMinZOrder = activeModalMinZOrder
         ctrl.buildScene(

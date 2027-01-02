@@ -96,6 +96,7 @@ public final class Compositor {
     private var depthTex: MTLTexture?
     private var glassMipTex: MTLTexture?
     private var glassMipViews: [MTLTexture] = []
+    private var lensBackdropTextures: [Int: MTLTexture] = [:]
     private var cachedOffscreenDstTex: MTLTexture?
     private var activeStaging: StagingLayout?
 
@@ -120,6 +121,7 @@ public final class Compositor {
             + (externalSceneTex?.allocatedSize ?? 0)
             + (depthTex?.allocatedSize ?? 0)
             + (glassMipTex?.allocatedSize ?? 0)
+            + lensBackdropTextures.values.reduce(0) { $0 + $1.allocatedSize }
             + (cachedOffscreenDstTex?.allocatedSize ?? 0)
     }
 
@@ -185,6 +187,7 @@ public final class Compositor {
         depthTex = nil
         glassMipTex = nil
         glassMipViews.removeAll(keepingCapacity: false)
+        lensBackdropTextures.removeAll(keepingCapacity: false)
         cachedOffscreenDstTex = nil
         bucketSizePx = (0, 0)
         activeOffscreenPx = (0, 0)
@@ -426,6 +429,9 @@ public final class Compositor {
             _ = externalSceneTex?.setPurgeableState(.volatile)
             _ = glassMipTex?.setPurgeableState(.volatile)
             _ = depthTex?.setPurgeableState(.volatile)
+            for tex in lensBackdropTextures.values {
+                _ = tex.setPurgeableState(.volatile)
+            }
             offscreenTargetsVolatile = true
         }
         idlePurgeCount += 1
@@ -475,6 +481,15 @@ public final class Compositor {
             if dPrev == .empty {
                 depthTex = nil
             }
+            var purgedLensKeys: [Int] = []
+            for (k, tex) in lensBackdropTextures {
+                if tex.setPurgeableState(.nonVolatile) == .empty {
+                    purgedLensKeys.append(k)
+                }
+            }
+            for k in purgedLensKeys {
+                lensBackdropTextures.removeValue(forKey: k)
+            }
             if sPrev == .empty || gPrev == .empty {
                 releaseOffscreenTargetsLocked()
                 targetsPurged = true
@@ -490,13 +505,61 @@ public final class Compositor {
         let bH = bucketDimension(currentPxH)
         if bucketSizePx.0 - bW > 512 || bucketSizePx.1 - bH > 512 {
             releaseOffscreenTargets()
-        } else if let dTex = depthTex, (dTex.width != currentPxW || dTex.height != currentPxH) {
-            depthTex = nil
+        } else {
+            if let dTex = depthTex, (dTex.width != currentPxW || dTex.height != currentPxH) {
+                depthTex = nil
+            }
+            if !lensBackdropTextures.isEmpty {
+                let staleKeys = lensBackdropTextures.compactMap { (k, tex) -> Int? in
+                    (tex.width > currentPxW + 512 || tex.height > currentPxH + 512) ? k : nil
+                }
+                for k in staleKeys {
+                    lensBackdropTextures.removeValue(forKey: k)
+                }
+            }
         }
     }
 
     private func bucketDimension(_ px: Int) -> Int {
         max(256, ((max(1, px) + 255) / 256) * 256)
+    }
+
+    private func lensBucketDimension(_ px: Int) -> Int {
+        max(64, ((max(1, px) + 63) / 64) * 64)
+    }
+
+    private func ensureLensBackdropTexture(
+        for hostLayer: Int,
+        widthPx: Int,
+        heightPx: Int,
+        format: MTLPixelFormat
+    ) -> MTLTexture? {
+        let reqW = max(4, widthPx)
+        let reqH = max(4, heightPx)
+        let bW = lensBucketDimension(reqW)
+        let bH = lensBucketDimension(reqH)
+        if let existing = lensBackdropTextures[hostLayer],
+           existing.pixelFormat == format,
+           existing.width >= reqW,
+           existing.height >= reqH,
+           existing.width - bW <= 256,
+           existing.height - bH <= 256 {
+            return existing
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: format,
+            width: bW,
+            height: bH,
+            mipmapped: false
+        )
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .private
+        guard let created = device.makeTexture(descriptor: desc) else {
+            return nil
+        }
+        lensBackdropTextures[hostLayer] = created
+        targetAllocationCount += 1
+        return created
     }
 
     private func ensureOffscreenTargets(pxW: Int, pxH: Int, sceneFormat: MTLPixelFormat = .bgra8Unorm) {
@@ -514,6 +577,15 @@ public final class Compositor {
             }
             if dPrev == .empty {
                 depthTex = nil
+            }
+            var purgedLensKeys: [Int] = []
+            for (k, tex) in lensBackdropTextures {
+                if tex.setPurgeableState(.nonVolatile) == .empty {
+                    purgedLensKeys.append(k)
+                }
+            }
+            for k in purgedLensKeys {
+                lensBackdropTextures.removeValue(forKey: k)
             }
             if sPrev == .empty || gPrev == .empty {
                 releaseOffscreenTargetsLocked()
@@ -1748,45 +1820,110 @@ public final class Compositor {
         }
 
         @inline(__always)
-        func pocketBoundsPx() -> (minX: Int, maxX: Int, bandH: Int, hasOverlappingCutout: Bool)? {
-            guard let resolved = scene.resolvedScrollEdgePocketBoundsPx(targetWidthPx: pxW, targetHeightPx: pxH) else {
-                return nil
-            }
-            let hasOverlappingCutout = scene.cutouts.contains { c in
-                c.rectPx.y < Float(resolved.bandH)
-                    && c.rectPx.x < Float(resolved.maxX)
-                    && (c.rectPx.x + c.rectPx.z) > Float(resolved.minX)
-            }
-            return (resolved.minX, resolved.maxX, resolved.bandH, hasOverlappingCutout)
+        func clampIntPx(_ v: Float, lo: Int, hi: Int, useCeil: Bool) -> Int {
+            guard v.isFinite else { return lo }
+            let rounded = useCeil ? ceilf(v) : floorf(v)
+            return Int(max(Float(lo), min(Float(hi), rounded)))
         }
 
         @inline(__always)
-        func makePocketUniforms(for pocket: ScrollEdgePocketConfig, minXPx: Int, maxXPx: Int) -> ScrollEdgePocketUniformsGPU {
+        func pocketBoundsPx(for pocket: ScrollEdgePocketConfig) -> (scissor: MTLScissorRect, boundsX: SIMD2<Float>, boundsY: SIMD2<Float>, hasOverlappingCutout: Bool) {
+            let s = scene.scale.isFinite ? max(1.0, scene.scale) : 1.0
+            switch pocket.edge {
+            case .top:
+                let minX = clampIntPx(pocket.leadingInsetPt * s, lo: 0, hi: pxW, useCeil: false)
+                let maxX = clampIntPx((Float(scene.viewportPt.width) - pocket.trailingInsetPt) * s, lo: minX, hi: pxW, useCeil: true)
+                let bandH = clampIntPx(pocket.pocketExtentPt * s, lo: 0, hi: pxH, useCeil: true)
+                let hasCutout = scene.cutouts.contains { c in
+                    c.rectPx.y < Float(bandH) && c.rectPx.x < Float(maxX) && (c.rectPx.x + c.rectPx.z) > Float(minX)
+                }
+                return (
+                    MTLScissorRect(x: minX, y: 0, width: max(0, maxX - minX), height: bandH),
+                    SIMD2<Float>(Float(minX), Float(maxX)),
+                    SIMD2<Float>(0, Float(bandH)),
+                    hasCutout
+                )
+            case .bottom:
+                let minX = clampIntPx(pocket.leadingInsetPt * s, lo: 0, hi: pxW, useCeil: false)
+                let maxX = clampIntPx((Float(scene.viewportPt.width) - pocket.trailingInsetPt) * s, lo: minX, hi: pxW, useCeil: true)
+                let bandH = clampIntPx(pocket.pocketExtentPt * s, lo: 0, hi: pxH, useCeil: true)
+                let minY = max(0, pxH - bandH)
+                let hasCutout = scene.cutouts.contains { c in
+                    (c.rectPx.y + c.rectPx.w) > Float(minY) && c.rectPx.x < Float(maxX) && (c.rectPx.x + c.rectPx.z) > Float(minX)
+                }
+                return (
+                    MTLScissorRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, pxH - minY)),
+                    SIMD2<Float>(Float(minX), Float(maxX)),
+                    SIMD2<Float>(Float(minY), Float(pxH)),
+                    hasCutout
+                )
+            case .leading:
+                let minY = clampIntPx(pocket.leadingInsetPt * s, lo: 0, hi: pxH, useCeil: false)
+                let maxY = clampIntPx((Float(scene.viewportPt.height) - pocket.trailingInsetPt) * s, lo: minY, hi: pxH, useCeil: true)
+                let bandW = clampIntPx(pocket.pocketExtentPt * s, lo: 0, hi: pxW, useCeil: true)
+                let hasCutout = scene.cutouts.contains { c in
+                    c.rectPx.x < Float(bandW) && c.rectPx.y < Float(maxY) && (c.rectPx.y + c.rectPx.w) > Float(minY)
+                }
+                return (
+                    MTLScissorRect(x: 0, y: minY, width: bandW, height: max(0, maxY - minY)),
+                    SIMD2<Float>(0, Float(bandW)),
+                    SIMD2<Float>(Float(minY), Float(maxY)),
+                    hasCutout
+                )
+            case .trailing:
+                let minY = clampIntPx(pocket.leadingInsetPt * s, lo: 0, hi: pxH, useCeil: false)
+                let maxY = clampIntPx((Float(scene.viewportPt.height) - pocket.trailingInsetPt) * s, lo: minY, hi: pxH, useCeil: true)
+                let bandW = clampIntPx(pocket.pocketExtentPt * s, lo: 0, hi: pxW, useCeil: true)
+                let minX = max(0, pxW - bandW)
+                let hasCutout = scene.cutouts.contains { c in
+                    (c.rectPx.x + c.rectPx.z) > Float(minX) && c.rectPx.y < Float(maxY) && (c.rectPx.y + c.rectPx.w) > Float(minY)
+                }
+                return (
+                    MTLScissorRect(x: minX, y: minY, width: max(0, pxW - minX), height: max(0, maxY - minY)),
+                    SIMD2<Float>(Float(minX), Float(pxW)),
+                    SIMD2<Float>(Float(minY), Float(maxY)),
+                    hasCutout
+                )
+            }
+        }
+
+        @inline(__always)
+        func makePocketUniforms(for pocket: ScrollEdgePocketConfig, boundsX: SIMD2<Float>, boundsY: SIMD2<Float>) -> ScrollEdgePocketUniformsGPU {
             let s = scene.scale
             return ScrollEdgePocketUniformsGPU(
                 resolution: res,
                 uvScale: uvScale,
-                boundsX: SIMD2<Float>(Float(minXPx), Float(maxXPx)),
+                boundsX: boundsX,
                 cutoffPt: pocket.barHeightPt * 0.72,
                 maskSigmaPt: pocket.maskSigmaPt,
                 backingScale: s,
                 intensity: pocket.intensity,
                 isLightMode: (pocket.isLightModeOverride ?? scene.isLightMode) ? 1.0 : 0.0,
                 edgeFeatherPx: pocket.horizontalFeatherPt * s,
-                tintColor: pocket.tintColor
+                tintColor: pocket.tintColor,
+                edgeMode: Float(pocket.edge.rawValue),
+                boundsY: boundsY
             )
         }
 
         @inline(__always)
-        func encodeScrollPocketIntoSceneTexAndRefreshBlur(_ pocket: ScrollEdgePocketConfig, refreshBlur: Bool) -> Bool {
-            guard scene.needsBlurPyramid, scene.externalGlassBackdropTexture == nil else { return false }
-            guard let bounds = pocketBoundsPx(), !bounds.hasOverlappingCutout else { return false }
+        func encodeScrollPocketIntoSceneTex(_ pocket: ScrollEdgePocketConfig) -> (baked: Bool, scissor: MTLScissorRect) {
+            let bounds = pocketBoundsPx(for: pocket)
+            guard scene.needsBlurPyramid,
+                  scene.externalGlassBackdropTexture == nil,
+                  bounds.scissor.width > 0,
+                  bounds.scissor.height > 0,
+                  !bounds.hasOverlappingCutout else {
+                return (false, bounds.scissor)
+            }
             let pocketPass = makeLoadRenderPass(texture: sTex)
-            guard let pEnc = cmdBuf.makeRenderCommandEncoder(descriptor: pocketPass) else { return false }
+            guard let pEnc = cmdBuf.makeRenderCommandEncoder(descriptor: pocketPass) else {
+                return (false, bounds.scissor)
+            }
             var baked = false
             pEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
-            pEnc.setScissorRect(MTLScissorRect(x: bounds.minX, y: 0, width: bounds.maxX - bounds.minX, height: bounds.bandH))
-            var edgeU = makePocketUniforms(for: pocket, minXPx: bounds.minX, maxXPx: bounds.maxX)
+            pEnc.setScissorRect(bounds.scissor)
+            var edgeU = makePocketUniforms(for: pocket, boundsX: bounds.boundsX, boundsY: bounds.boundsY)
             if let pocketPSO = resources.scrollEdgePocketPipeline(for: sceneFmt) {
                 pEnc.setRenderPipelineState(pocketPSO)
                 pEnc.setFragmentTexture(activeGlassMip, index: 0)
@@ -1798,42 +1935,17 @@ public final class Compositor {
                 baked = true
             }
             pEnc.endEncoding()
-            if baked && refreshBlur {
-                // Account for full pixel-space mip-5 Gaussian support (~486px + bilinear) and active Stage-3D projection
-                // so nearby or 3D-projected glass never samples stale pre-pocket texels.
-                let blurHaloPx: Float = 512.0
-                let hasGlassOverlappingPocket = scene.forcesScrollPocketBlurRefresh
-                    || scene.glassBandsPx.contains { band in
-                        band.y < (Float(bounds.bandH) + blurHaloPx)
-                            && band.x < (Float(bounds.maxX) + blurHaloPx)
-                            && (band.x + band.z) > (Float(bounds.minX) - blurHaloPx)
-                    }
-                if hasGlassOverlappingPocket {
-                    let refreshed = encodeAppleBlurPyramid(
-                        cmdBuf: cmdBuf,
-                        sceneTex: sTex,
-                        glassMipTex: gMip,
-                        mipViews: glassMipViews,
-                        uvOrigin: .zero,
-                        uvScale: SIMD2<Float>(1.0, 1.0),
-                        srcMaxUV: uvScale,
-                        mipMaxUV: uvScale,
-                        opaqueBgRGB: .zero
-                    )
-                    drawCalls += refreshed.draws
-                    if refreshed.valid { blurPyramidPasses += 1 }
-                    activeGlassMip = refreshed.valid ? gMip : resources.fallbackTexture
-                }
-            }
-            return baked
+            return (baked, bounds.scissor)
         }
 
         @inline(__always)
         func encodeScrollPocketOnDestination(enc: MTLRenderCommandEncoder, pocket: ScrollEdgePocketConfig) {
-            guard let bounds = pocketBoundsPx(),
+            let bounds = pocketBoundsPx(for: pocket)
+            guard bounds.scissor.width > 0,
+                  bounds.scissor.height > 0,
                   let pocketPSO = resources.scrollEdgePocketPipeline(for: dstFmt) else { return }
-            enc.setScissorRect(MTLScissorRect(x: bounds.minX, y: 0, width: bounds.maxX - bounds.minX, height: bounds.bandH))
-            var edgeU = makePocketUniforms(for: pocket, minXPx: bounds.minX, maxXPx: bounds.maxX)
+            enc.setScissorRect(bounds.scissor)
+            var edgeU = makePocketUniforms(for: pocket, boundsX: bounds.boundsX, boundsY: bounds.boundsY)
             enc.setRenderPipelineState(pocketPSO)
             enc.setFragmentTexture(activeGlassMip, index: 0)
             enc.setFragmentTexture(sTex, index: 1)
@@ -1863,86 +1975,410 @@ public final class Compositor {
             return false
         }
 
-        // Pass 1.25 (`.afterGlassChrome` only): Bake Layer 3 (`.glassChrome`) into `sTex` (sampling the
-        // Pass 1 `activeGlassMip` built from Layers 0..2 — never binding `sTex` while it is the render target)
-        // and rebuild `glassMipTex` from the updated `sTex`. That way `scrollEdgePocketFragment` genuinely
-        // blurs Layer 3's own pixels (e.g. scrolled page-level glass pills/shortcut rows) instead of painting
-        // blurred Layers 0..2 background over them.
+        let activePockets = scene.effectiveScrollEdgePockets.filter { $0.intensity.isFinite && $0.intensity > 0.002 }
+        let beforeGlassPockets = activePockets.filter { $0.placement == .beforeGlassChrome }
+        let afterGlassPockets = activePockets.filter { $0.placement == .afterGlassChrome }
+        let blurHaloPx: Float = 512.0
+        let forcesPocketBlurRefresh = scene.forcesScrollPocketBlurRefresh
+        let hasAnyUpperGlass = forcesPocketBlurRefresh
+            || layerHasUpperGlass(RenderLayer.promotedCard.rawValue)
+            || layerHasUpperGlass(RenderLayer.overlay.rawValue)
+            || layerHasUpperGlass(RenderLayer.menuOverlay.rawValue)
+            || layerHasUpperGlass(RenderLayer.shellGlassChrome.rawValue)
+            || layerHasUpperGlass(RenderLayer.shellOverlay.rawValue)
+            || layerHasUpperGlass(RenderLayer.shellMenuOverlay.rawValue)
+
+        // Pass 1.5a: Encode `.beforeGlassChrome` scroll-edge pockets FIRST against Pass 1 `activeGlassMip`
+        // (Layers 0..2 only — guaranteeing before-glass pockets NEVER blur Layer 3 chrome, even when combined
+        // with `.afterGlassChrome` pockets on another edge!).
+        var fallbackBeforePockets: [ScrollEdgePocketConfig] = []
+        var fallbackAfterPockets: [ScrollEdgePocketConfig] = []
+        var needsBeforePocketBlurRefresh = false
+        for pocket in beforeGlassPockets {
+            let resPocket = encodeScrollPocketIntoSceneTex(pocket)
+            if resPocket.baked {
+                let sc = resPocket.scissor
+                if !afterGlassPockets.isEmpty || forcesPocketBlurRefresh || scene.glassBandsPx.contains(where: { band in
+                    band.y < Float(sc.y + sc.height) + blurHaloPx
+                        && (band.y + band.w) > Float(sc.y) - blurHaloPx
+                        && band.x < Float(sc.x + sc.width) + blurHaloPx
+                        && (band.x + band.z) > Float(sc.x) - blurHaloPx
+                }) {
+                    needsBeforePocketBlurRefresh = true
+                }
+            } else {
+                fallbackBeforePockets.append(pocket)
+            }
+        }
+        if needsBeforePocketBlurRefresh {
+            let refreshed = encodeAppleBlurPyramid(
+                cmdBuf: cmdBuf,
+                sceneTex: sTex,
+                glassMipTex: gMip,
+                mipViews: glassMipViews,
+                uvOrigin: .zero,
+                uvScale: SIMD2<Float>(1.0, 1.0),
+                srcMaxUV: uvScale,
+                mipMaxUV: uvScale,
+                opaqueBgRGB: .zero
+            )
+            drawCalls += refreshed.draws
+            if refreshed.valid { blurPyramidPasses += 1 }
+            activeGlassMip = refreshed.valid ? gMip : resources.fallbackTexture
+        }
+
+        // Resolve blit PSO BEFORE Pass 1.75 / Pass 2 so any pipeline failure fails cleanly.
+        guard let blitPSO = resources.blitPipeline(for: dstFmt) else {
+            return (drawCalls, blurPyramidPasses, false, false)
+        }
+
+        // Pass 1.75 helper (Self-Refracting Lift Lens ROI Prepass — ZERO cost & ZERO allocations when idle):
+        // Captures each active lifted lens host layer's tight ROI (parent glass capsule, track, labels, ticks —
+        // excluding the lifted lens itself and any fading opaque thumb) into a 64px-bucketed `.private` texture.
+        // When `withOrderedGroup` slices exist on the host layer, partitions lenses by owning slice so each
+        // lens refracts ONLY earlier/same-slice content and renders strictly before subsequent ordered groups.
+        var hostLiftPlans: [Int: HostLiftPlan] = [:]
+        var groupedLenses: [Int: [LiftLensRecord]] = [:]
+        for rec in scene.liftLenses where rec.hostLayer >= RenderLayer.glassChrome.rawValue && rec.hostLayer < RenderLayer.allCases.count {
+            groupedLenses[rec.hostLayer, default: []].append(rec)
+        }
         var bakedGlassChromeIntoSceneTex = false
-        if let pocket = scene.scrollEdgePocket,
-           pocket.intensity > 0.002,
-           pocket.placement == .afterGlassChrome,
-           scene.needsBlurPyramid,
-           scene.externalGlassBackdropTexture == nil,
-           scene.cutouts.isEmpty,
-           layerHasGeometry(RenderLayer.glassChrome.rawValue) {
-            let l3Pass = makeLoadRenderPass(texture: sTex)
-            if let l3Enc = cmdBuf.makeRenderCommandEncoder(descriptor: l3Pass) {
-                l3Enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
-                drawCalls += encodeLayer(
-                    enc: l3Enc,
-                    layerIdx: RenderLayer.glassChrome.rawValue,
+
+        func buildROISlicePlan(
+            hostLayer: Int,
+            textureSlotKey: Int,
+            records: [LiftLensRecord],
+            maxOrderedSliceIndex: Int?,
+            priorSlicePlans: [Int: SliceLiftPlan]
+        ) -> SliceLiftPlan? {
+            guard let roiBlitPSO = resources.blitPipeline(for: sceneFmt), !records.isEmpty else { return nil }
+            var minX = Float.greatestFiniteMagnitude
+            var minY = Float.greatestFiniteMagnitude
+            var maxX: Float = -Float.greatestFiniteMagnitude
+            var maxY: Float = -Float.greatestFiniteMagnitude
+            var snapshotSkip = Set<Int>()
+            var deferredOrdered: [Int] = []
+            var deferredSet = Set<Int>()
+            for rec in records {
+                let r = rec.roiRectPx
+                guard r.x.isFinite, r.y.isFinite, r.z.isFinite, r.w.isFinite, r.z > 0, r.w > 0 else { continue }
+                minX = min(minX, r.x)
+                minY = min(minY, r.y)
+                maxX = max(maxX, r.x + r.z)
+                maxY = max(maxY, r.y + r.w)
+                for idx in rec.lensUIIndices {
+                    snapshotSkip.insert(idx)
+                    if deferredSet.insert(idx).inserted {
+                        deferredOrdered.append(idx)
+                    }
+                }
+                for idx in rec.excludeFromSnapshotUIIndices {
+                    snapshotSkip.insert(idx)
+                }
+            }
+            guard !deferredOrdered.isEmpty,
+                  minX.isFinite, minY.isFinite, maxX.isFinite, maxY.isFinite,
+                  maxX > minX, maxY > minY else {
+                return nil
+            }
+            deferredOrdered.sort()
+            // Clamp in Float space BEFORE Int conversion so offscreen / extreme finite coordinates never trap.
+            let fMinX = max(0.0, min(Float(pxW), floorf(minX)))
+            let fMinY = max(0.0, min(Float(pxH), floorf(minY)))
+            let fMaxX = max(0.0, min(Float(pxW), ceilf(maxX)))
+            let fMaxY = max(0.0, min(Float(pxH), ceilf(maxY)))
+            guard (fMaxX - fMinX) >= 2.0, (fMaxY - fMinY) >= 2.0 else { return nil }
+            let roiMinX = Int(fMinX)
+            let roiMinY = Int(fMinY)
+            let roiMaxX = Int(fMaxX)
+            let roiMaxY = Int(fMaxY)
+            let roiW = roiMaxX - roiMinX
+            let roiH = roiMaxY - roiMinY
+            guard roiW >= 2, roiH >= 2,
+                  let lensTex = ensureLensBackdropTexture(for: textureSlotKey, widthPx: roiW, heightPx: roiH, format: sceneFmt) else {
+                return nil
+            }
+            let roiPass = makeRenderPass(texture: lensTex, clear: SIMD4<Float>(0, 0, 0, 0))
+            guard let rEnc = cmdBuf.makeRenderCommandEncoder(descriptor: roiPass) else { return nil }
+            rEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(roiW), height: Double(roiH), znear: 0, zfar: 1))
+            rEnc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: roiW, height: roiH))
+            // Seed ROI from `activeSceneTex` (preserving Pass 0 + any baked `.beforeGlassChrome` / Layer 3 backdrop)
+            rEnc.setRenderPipelineState(roiBlitPSO)
+            let srcTexW = Float(max(1, activeSceneTex.width))
+            let srcTexH = Float(max(1, activeSceneTex.height))
+            var roiBlitU = BlitUniformsGPU(
+                uvScale: SIMD2<Float>(Float(roiW) / srcTexW, Float(roiH) / srcTexH),
+                uvOrigin: SIMD2<Float>(Float(roiMinX) / srcTexW, Float(roiMinY) / srcTexH)
+            )
+            rEnc.setFragmentBytes(&roiBlitU, length: MemoryLayout<BlitUniformsGPU>.stride, index: 0)
+            rEnc.setFragmentTexture(activeSceneTex, index: 0)
+            rEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            drawCalls += 1
+
+            let targetRectPx = SIMD4<Float>(Float(roiMinX), Float(roiMinY), Float(roiW), Float(roiH))
+            var hostSkip = snapshotSkip
+            for (_, pPlan) in priorSlicePlans {
+                hostSkip.formUnion(pPlan.deferredLensSet)
+            }
+            for l in RenderLayer.glassChrome.rawValue...hostLayer {
+                if l == RenderLayer.glassChrome.rawValue && bakedGlassChromeIntoSceneTex { continue }
+                if l == RenderLayer.promotedCard.rawValue && scene.compositePromotedCardIntoBlurPyramid { continue }
+                if l == hostLayer {
+                    drawCalls += encodeLayer(
+                        enc: rEnc,
+                        layerIdx: l,
+                        scene: scene,
+                        staging: staging,
+                        res: res,
+                        uvScale: uvScale,
+                        glassMipTex: activeGlassMip,
+                        sceneTex: activeSceneTex,
+                        pixelFormat: sceneFmt,
+                        targetRectPx: targetRectPx,
+                        skipUIIndices: hostSkip,
+                        maxOrderedSliceIndex: maxOrderedSliceIndex,
+                        orderedSliceLiftPlans: priorSlicePlans.isEmpty ? nil : priorSlicePlans
+                    )
+                } else if let prevPlan = hostLiftPlans[l] {
+                    drawCalls += encodeLayer(
+                        enc: rEnc,
+                        layerIdx: l,
+                        scene: scene,
+                        staging: staging,
+                        res: res,
+                        uvScale: uvScale,
+                        glassMipTex: activeGlassMip,
+                        sceneTex: activeSceneTex,
+                        pixelFormat: sceneFmt,
+                        targetRectPx: targetRectPx,
+                        skipUIIndices: prevPlan.allDeferredSet,
+                        deferredLiftIndices: prevPlan.wholeLayerPlan?.deferredLensIndices ?? [],
+                        lensBackdropTex: prevPlan.wholeLayerPlan?.lensTex,
+                        lensBackdropRectPx: prevPlan.wholeLayerPlan?.backdropRectPx ?? .zero,
+                        lensBackdropValidPx: prevPlan.wholeLayerPlan?.backdropValidPx ?? .zero,
+                        orderedSliceLiftPlans: prevPlan.slicePlans.isEmpty ? nil : prevPlan.slicePlans
+                    )
+                } else {
+                    drawCalls += encodeLayer(
+                        enc: rEnc,
+                        layerIdx: l,
+                        scene: scene,
+                        staging: staging,
+                        res: res,
+                        uvScale: uvScale,
+                        glassMipTex: activeGlassMip,
+                        sceneTex: activeSceneTex,
+                        pixelFormat: sceneFmt,
+                        targetRectPx: targetRectPx
+                    )
+                }
+            }
+            rEnc.endEncoding()
+            return SliceLiftPlan(
+                lensTex: lensTex,
+                backdropRectPx: SIMD4<Float>(Float(roiMinX), Float(roiMinY), Float(lensTex.width), Float(lensTex.height)),
+                backdropValidPx: SIMD4<Float>(Float(roiW), Float(roiH), 0, 0),
+                deferredLensIndices: deferredOrdered,
+                deferredLensSet: deferredSet
+            )
+        }
+
+        func buildHostLiftPlan(for hostLayer: Int) {
+            guard let records = groupedLenses[hostLayer], !records.isEmpty else { return }
+            let orderedGroups = hostLayer < scene.layerOrderedGroups.count ? scene.layerOrderedGroups[hostLayer] : []
+            if orderedGroups.isEmpty {
+                if let plan = buildROISlicePlan(
+                    hostLayer: hostLayer,
+                    textureSlotKey: hostLayer,
+                    records: records,
+                    maxOrderedSliceIndex: nil,
+                    priorSlicePlans: [:]
+                ) {
+                    hostLiftPlans[hostLayer] = HostLiftPlan(
+                        wholeLayerPlan: plan,
+                        slicePlans: [:],
+                        allDeferredSet: plan.deferredLensSet
+                    )
+                }
+            } else {
+                var bySlice: [Int: [LiftLensRecord]] = [:]
+                let fallbackSlice = orderedGroups.count - 1
+                for rec in records {
+                    let primaryIdx = rec.lensUIIndices.last ?? rec.lensUIIndices.first ?? -1
+                    let sliceIdx = orderedGroups.firstIndex(where: { $0.uiRange.contains(primaryIdx) }) ?? fallbackSlice
+                    bySlice[sliceIdx, default: []].append(rec)
+                }
+                var builtSlicePlans: [Int: SliceLiftPlan] = [:]
+                var allDeferred = Set<Int>()
+                for sliceIdx in bySlice.keys.sorted() {
+                    guard let sliceRecs = bySlice[sliceIdx] else { continue }
+                    let slotKey = (hostLayer + 1) * 1024 + sliceIdx
+                    if let sp = buildROISlicePlan(
+                        hostLayer: hostLayer,
+                        textureSlotKey: slotKey,
+                        records: sliceRecs,
+                        maxOrderedSliceIndex: sliceIdx,
+                        priorSlicePlans: builtSlicePlans
+                    ) {
+                        builtSlicePlans[sliceIdx] = sp
+                        allDeferred.formUnion(sp.deferredLensSet)
+                    }
+                }
+                if !builtSlicePlans.isEmpty {
+                    hostLiftPlans[hostLayer] = HostLiftPlan(
+                        wholeLayerPlan: nil,
+                        slicePlans: builtSlicePlans,
+                        allDeferredSet: allDeferred
+                    )
+                }
+            }
+        }
+
+        // Pass 1.75a: Build Layer 3 (`.glassChrome`) lifted lens plan BEFORE Pass 1.25b so even when Layer 3
+        // hosts an active lifted lens, `.afterGlassChrome` pockets still receive the complete Layer 3 bake!
+        if groupedLenses[RenderLayer.glassChrome.rawValue] != nil {
+            buildHostLiftPlan(for: RenderLayer.glassChrome.rawValue)
+        }
+
+        // Pass 1.25b & Pass 1.5b (`.afterGlassChrome` pockets): Bake Layer 3 (including any lifted lenses!)
+        // into `sTex`, rebuild `activeGlassMip`, then bake `.afterGlassChrome` pockets into `sTex`.
+        if !afterGlassPockets.isEmpty {
+            if scene.needsBlurPyramid, scene.externalGlassBackdropTexture == nil, scene.cutouts.isEmpty {
+                if layerHasGeometry(RenderLayer.glassChrome.rawValue) {
+                    let l3Pass = makeLoadRenderPass(texture: sTex)
+                    if let l3Enc = cmdBuf.makeRenderCommandEncoder(descriptor: l3Pass) {
+                        l3Enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+                        if let l3Plan = hostLiftPlans[RenderLayer.glassChrome.rawValue] {
+                            drawCalls += encodeLayer(
+                                enc: l3Enc,
+                                layerIdx: RenderLayer.glassChrome.rawValue,
+                                scene: scene,
+                                staging: staging,
+                                res: res,
+                                uvScale: uvScale,
+                                glassMipTex: activeGlassMip,
+                                // Never bind `sTex` as texture(1) while `sTex` is the active render target!
+                                sceneTex: activeGlassMip,
+                                pixelFormat: sceneFmt,
+                                skipUIIndices: l3Plan.allDeferredSet,
+                                deferredLiftIndices: l3Plan.wholeLayerPlan?.deferredLensIndices ?? [],
+                                lensBackdropTex: l3Plan.wholeLayerPlan?.lensTex,
+                                lensBackdropRectPx: l3Plan.wholeLayerPlan?.backdropRectPx ?? .zero,
+                                lensBackdropValidPx: l3Plan.wholeLayerPlan?.backdropValidPx ?? .zero,
+                                orderedSliceLiftPlans: l3Plan.slicePlans.isEmpty ? nil : l3Plan.slicePlans
+                            )
+                        } else {
+                            drawCalls += encodeLayer(
+                                enc: l3Enc,
+                                layerIdx: RenderLayer.glassChrome.rawValue,
+                                scene: scene,
+                                staging: staging,
+                                res: res,
+                                uvScale: uvScale,
+                                glassMipTex: activeGlassMip,
+                                sceneTex: activeGlassMip,
+                                pixelFormat: sceneFmt
+                            )
+                        }
+                        l3Enc.endEncoding()
+                        bakedGlassChromeIntoSceneTex = true
+
+                        let rebuilt = encodeAppleBlurPyramid(
+                            cmdBuf: cmdBuf,
+                            sceneTex: sTex,
+                            glassMipTex: gMip,
+                            mipViews: glassMipViews,
+                            uvOrigin: .zero,
+                            uvScale: SIMD2<Float>(1.0, 1.0),
+                            srcMaxUV: uvScale,
+                            mipMaxUV: uvScale,
+                            opaqueBgRGB: .zero
+                        )
+                        drawCalls += rebuilt.draws
+                        if rebuilt.valid { blurPyramidPasses += 1 }
+                        activeGlassMip = rebuilt.valid ? gMip : resources.fallbackTexture
+                    }
+                }
+                var needsAfterPocketBlurRefresh = false
+                for pocket in afterGlassPockets {
+                    let resPocket = encodeScrollPocketIntoSceneTex(pocket)
+                    if resPocket.baked {
+                        if hasAnyUpperGlass {
+                            let sc = resPocket.scissor
+                            if forcesPocketBlurRefresh || scene.glassBandsPx.contains(where: { band in
+                                band.y < Float(sc.y + sc.height) + blurHaloPx
+                                    && (band.y + band.w) > Float(sc.y) - blurHaloPx
+                                    && band.x < Float(sc.x + sc.width) + blurHaloPx
+                                    && (band.x + band.z) > Float(sc.x) - blurHaloPx
+                            }) {
+                                needsAfterPocketBlurRefresh = true
+                            }
+                        }
+                    } else {
+                        fallbackAfterPockets.append(pocket)
+                    }
+                }
+                if needsAfterPocketBlurRefresh {
+                    let refreshed = encodeAppleBlurPyramid(
+                        cmdBuf: cmdBuf,
+                        sceneTex: sTex,
+                        glassMipTex: gMip,
+                        mipViews: glassMipViews,
+                        uvOrigin: .zero,
+                        uvScale: SIMD2<Float>(1.0, 1.0),
+                        srcMaxUV: uvScale,
+                        mipMaxUV: uvScale,
+                        opaqueBgRGB: .zero
+                    )
+                    drawCalls += refreshed.draws
+                    if refreshed.valid { blurPyramidPasses += 1 }
+                    activeGlassMip = refreshed.valid ? gMip : resources.fallbackTexture
+                }
+            } else {
+                fallbackAfterPockets.append(contentsOf: afterGlassPockets)
+            }
+        }
+
+        // Pass 1.75b: Build lifted lens plans for upper layers (`> .glassChrome`) in ascending layer order.
+        for hostLayer in groupedLenses.keys.sorted() where hostLayer > RenderLayer.glassChrome.rawValue {
+            buildHostLiftPlan(for: hostLayer)
+        }
+
+        @inline(__always)
+        func encodeLayerWithLiftPlan(enc: MTLRenderCommandEncoder, layerIdx: Int) -> Int {
+            if let plan = hostLiftPlans[layerIdx] {
+                return encodeLayer(
+                    enc: enc,
+                    layerIdx: layerIdx,
                     scene: scene,
                     staging: staging,
                     res: res,
                     uvScale: uvScale,
                     glassMipTex: activeGlassMip,
-                    // Never bind `sTex` as texture(1) while `sTex` is the active render target!
-                    sceneTex: activeGlassMip,
-                    pixelFormat: sceneFmt
+                    sceneTex: activeSceneTex,
+                    pixelFormat: dstFmt,
+                    skipUIIndices: plan.allDeferredSet,
+                    deferredLiftIndices: plan.wholeLayerPlan?.deferredLensIndices ?? [],
+                    lensBackdropTex: plan.wholeLayerPlan?.lensTex,
+                    lensBackdropRectPx: plan.wholeLayerPlan?.backdropRectPx ?? .zero,
+                    lensBackdropValidPx: plan.wholeLayerPlan?.backdropValidPx ?? .zero,
+                    orderedSliceLiftPlans: plan.slicePlans.isEmpty ? nil : plan.slicePlans
                 )
-                l3Enc.endEncoding()
-                bakedGlassChromeIntoSceneTex = true
-
-                let rebuilt = encodeAppleBlurPyramid(
-                    cmdBuf: cmdBuf,
-                    sceneTex: sTex,
-                    glassMipTex: gMip,
-                    mipViews: glassMipViews,
-                    uvOrigin: .zero,
-                    uvScale: SIMD2<Float>(1.0, 1.0),
-                    srcMaxUV: uvScale,
-                    mipMaxUV: uvScale,
-                    opaqueBgRGB: .zero
-                )
-                drawCalls += rebuilt.draws
-                if rebuilt.valid { blurPyramidPasses += 1 }
-                activeGlassMip = rebuilt.valid ? gMip : resources.fallbackTexture
             }
-        }
-
-        // Pass 1.5: Composite macOS 26/27 NSScrollPocket soft top blur directly into `sceneTex` and refresh
-        // `glassMipTex` before Pass 2 whenever no cutout overlaps the pocket band (and no external backdrop
-        // override is active).
-        // - `.beforeGlassChrome` (default): runs over Layers 0..2 so `.glassChrome` toolbar pills refract the pocket.
-        // - `.afterGlassChrome`: runs over Layers 0..3 (after Pass 1.25 baked Layer 3 + rebuilt `glassMipTex`),
-        //   genuinely blurring Layer 3 page pills into the top pocket, and refreshes `glassMipTex` if upper layers
-        //   (e.g. `.shellGlassChrome`, `.promotedCard`, `.overlay`) exist.
-        var appliedScrollPocketToSceneTex = false
-        if let pocket = scene.scrollEdgePocket, pocket.intensity > 0.002 {
-            let shouldRefreshBlurForUpperGlass: Bool
-            if pocket.placement == .afterGlassChrome {
-                shouldRefreshBlurForUpperGlass = scene.forcesScrollPocketBlurRefresh
-                    || layerHasUpperGlass(RenderLayer.promotedCard.rawValue)
-                    || layerHasUpperGlass(RenderLayer.overlay.rawValue)
-                    || layerHasUpperGlass(RenderLayer.menuOverlay.rawValue)
-                    || layerHasUpperGlass(RenderLayer.shellGlassChrome.rawValue)
-                    || layerHasUpperGlass(RenderLayer.shellOverlay.rawValue)
-                    || layerHasUpperGlass(RenderLayer.shellMenuOverlay.rawValue)
-            } else {
-                shouldRefreshBlurForUpperGlass = true
-            }
-            appliedScrollPocketToSceneTex = encodeScrollPocketIntoSceneTexAndRefreshBlur(
-                pocket,
-                refreshBlur: shouldRefreshBlurForUpperGlass
+            return encodeLayer(
+                enc: enc,
+                layerIdx: layerIdx,
+                scene: scene,
+                staging: staging,
+                res: res,
+                uvScale: uvScale,
+                glassMipTex: activeGlassMip,
+                sceneTex: activeSceneTex,
+                pixelFormat: dstFmt
             )
         }
 
-        // Pass 2: Blit crisp sceneTex -> dstTex + cutouts + scrollEdgePocket (fallback) + remaining layers 3..9 + optional postGlass
-        // Resolve PSO BEFORE creating the render command encoder so a pipeline failure never leaves an open encoder.
-        guard let blitPSO = resources.blitPipeline(for: dstFmt) else {
-            return (drawCalls, blurPyramidPasses, false, false)
-        }
+        // Pass 2: Blit crisp sceneTex -> dstTex + cutouts + scrollEdgePockets (fallback) + remaining layers 3..9 + optional postGlass
         let pass2 = makeRenderPass(texture: dstTex, clear: nil)
         guard let enc = cmdBuf.makeRenderCommandEncoder(descriptor: pass2) else {
             return (drawCalls, blurPyramidPasses, false, false)
@@ -1960,50 +2396,24 @@ public final class Compositor {
                 drawCalls += encodeCutout(enc: enc, cutout: cutout, res: res, pixelFormat: dstFmt)
             }
 
-            // Fallback for `.beforeGlassChrome` when an external backdrop or overlapping cutout prevented Pass 1.5 baking into `sceneTex`.
-            if !appliedScrollPocketToSceneTex,
-               let pocket = scene.scrollEdgePocket,
-               pocket.intensity > 0.002,
-               pocket.placement == .beforeGlassChrome {
+            // Fallback for `.beforeGlassChrome` pockets when an external backdrop or overlapping cutout prevented Pass 1.5 baking.
+            for pocket in fallbackBeforePockets {
                 encodeScrollPocketOnDestination(enc: enc, pocket: pocket)
             }
 
             // Layer 3 (.glassChrome) — skip if already baked into `sceneTex` in Pass 1.25.
             if !bakedGlassChromeIntoSceneTex {
-                drawCalls += encodeLayer(
-                    enc: enc,
-                    layerIdx: RenderLayer.glassChrome.rawValue,
-                    scene: scene,
-                    staging: staging,
-                    res: res,
-                    uvScale: uvScale,
-                    glassMipTex: activeGlassMip,
-                    sceneTex: activeSceneTex,
-                    pixelFormat: dstFmt
-                )
+                drawCalls += encodeLayerWithLiftPlan(enc: enc, layerIdx: RenderLayer.glassChrome.rawValue)
             }
 
-            // Fallback for `.afterGlassChrome` when an external backdrop or overlapping cutout prevented Pass 1.5 baking into `sceneTex`.
-            if !appliedScrollPocketToSceneTex,
-               let pocket = scene.scrollEdgePocket,
-               pocket.intensity > 0.002,
-               pocket.placement == .afterGlassChrome {
+            // Fallback for `.afterGlassChrome` pockets.
+            for pocket in fallbackAfterPockets {
                 encodeScrollPocketOnDestination(enc: enc, pocket: pocket)
             }
 
             // Layer 4 (.promotedCard; skip if already composited into Pass 0 blur pyramid)
             if !scene.compositePromotedCardIntoBlurPyramid {
-                drawCalls += encodeLayer(
-                    enc: enc,
-                    layerIdx: RenderLayer.promotedCard.rawValue,
-                    scene: scene,
-                    staging: staging,
-                    res: res,
-                    uvScale: uvScale,
-                    glassMipTex: activeGlassMip,
-                    sceneTex: activeSceneTex,
-                    pixelFormat: dstFmt
-                )
+                drawCalls += encodeLayerWithLiftPlan(enc: enc, layerIdx: RenderLayer.promotedCard.rawValue)
             }
 
             if let postGlass = hooks.postGlass {
@@ -2026,32 +2436,12 @@ public final class Compositor {
                 }
                 encB.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
                 for layerIdx in 5..<RenderLayer.allCases.count {
-                    drawCalls += encodeLayer(
-                        enc: encB,
-                        layerIdx: layerIdx,
-                        scene: scene,
-                        staging: staging,
-                        res: res,
-                        uvScale: uvScale,
-                        glassMipTex: activeGlassMip,
-                        sceneTex: activeSceneTex,
-                        pixelFormat: dstFmt
-                    )
+                    drawCalls += encodeLayerWithLiftPlan(enc: encB, layerIdx: layerIdx)
                 }
                 encB.endEncoding()
             } else {
                 for layerIdx in 5..<RenderLayer.allCases.count {
-                    drawCalls += encodeLayer(
-                        enc: enc,
-                        layerIdx: layerIdx,
-                        scene: scene,
-                        staging: staging,
-                        res: res,
-                        uvScale: uvScale,
-                        glassMipTex: activeGlassMip,
-                        sceneTex: activeSceneTex,
-                        pixelFormat: dstFmt
-                    )
+                    drawCalls += encodeLayerWithLiftPlan(enc: enc, layerIdx: layerIdx)
                 }
                 enc.endEncoding()
             }
@@ -2178,6 +2568,20 @@ public final class Compositor {
         return (draws, true)
     }
 
+    private struct SliceLiftPlan {
+        let lensTex: MTLTexture
+        let backdropRectPx: SIMD4<Float>
+        let backdropValidPx: SIMD4<Float>
+        let deferredLensIndices: [Int]
+        let deferredLensSet: Set<Int>
+    }
+
+    private struct HostLiftPlan {
+        let wholeLayerPlan: SliceLiftPlan?
+        let slicePlans: [Int: SliceLiftPlan]
+        let allDeferredSet: Set<Int>
+    }
+
     private func encodeLayer(
         enc: MTLRenderCommandEncoder,
         layerIdx: Int,
@@ -2187,7 +2591,15 @@ public final class Compositor {
         uvScale: SIMD2<Float>,
         glassMipTex: MTLTexture,
         sceneTex: MTLTexture,
-        pixelFormat: MTLPixelFormat = .bgra8Unorm
+        pixelFormat: MTLPixelFormat = .bgra8Unorm,
+        targetRectPx: SIMD4<Float> = .zero,
+        skipUIIndices: Set<Int>? = nil,
+        deferredLiftIndices: [Int] = [],
+        lensBackdropTex: MTLTexture? = nil,
+        lensBackdropRectPx: SIMD4<Float> = .zero,
+        lensBackdropValidPx: SIMD4<Float> = .zero,
+        maxOrderedSliceIndex: Int? = nil,
+        orderedSliceLiftPlans: [Int: SliceLiftPlan]? = nil
     ) -> Int {
         guard layerIdx >= 0,
               layerIdx < staging.uiRanges.count,
@@ -2199,7 +2611,8 @@ public final class Compositor {
         var layerFrameU = UIFrameUniformsGPU(
             resolution: res,
             uvScale: uvScale,
-            flags: SIMD4<Float>(scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.backdrop.time, 0)
+            flags: SIMD4<Float>(scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.backdrop.time, 0),
+            targetRectPx: targetRectPx
         )
         let extBytes: [UInt8]? = {
             if let perLayer = scene.layerShaderExtensionUniforms[layerIdx], !perLayer.isEmpty {
@@ -2243,11 +2656,11 @@ public final class Compositor {
             return .general
         }
 
-        func encodeUIRange(_ subRange: Range<Int>) {
+        func encodeUISlice(_ subRange: Range<Int>, activeSceneTexture: MTLTexture) {
             guard !subRange.isEmpty else { return }
             enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
             enc.setFragmentTexture(glassMipTex, index: 0)
-            enc.setFragmentTexture(sceneTex, index: 1)
+            enc.setFragmentTexture(activeSceneTexture, index: 1)
 
             var activeKind: UIPSOKind? = nil
             var activeVib: GlyphVibrancy? = nil
@@ -2297,6 +2710,26 @@ public final class Compositor {
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: j - i)
                 draws += 1
                 i = j
+            }
+        }
+
+        func encodeUIRange(_ subRange: Range<Int>) {
+            guard !subRange.isEmpty else { return }
+            guard let skips = skipUIIndices, !skips.isEmpty else {
+                encodeUISlice(subRange, activeSceneTexture: sceneTex)
+                return
+            }
+            var runStart = subRange.lowerBound
+            for idx in subRange {
+                if skips.contains(idx) {
+                    if idx > runStart {
+                        encodeUISlice(runStart..<idx, activeSceneTexture: sceneTex)
+                    }
+                    runStart = idx + 1
+                }
+            }
+            if runStart < subRange.upperBound {
+                encodeUISlice(runStart..<subRange.upperBound, activeSceneTexture: sceneTex)
             }
         }
 
@@ -2393,17 +2826,55 @@ public final class Compositor {
             }
         }
 
+        func encodeDeferredLensRun(
+            indices: [Int],
+            tex: MTLTexture?,
+            rectPx: SIMD4<Float>,
+            validPx: SIMD4<Float>
+        ) {
+            guard !indices.isEmpty else { return }
+            layerFrameU.lensBackdropRectPx = rectPx
+            layerFrameU.lensBackdropValidPx = validPx
+            let activeLensTex = tex ?? sceneTex
+            var runStart = -1
+            var runEnd = -1
+            for idx in indices where idx >= 0 && idx < uiRange.count {
+                if runStart < 0 {
+                    runStart = idx
+                    runEnd = idx + 1
+                } else if idx == runEnd {
+                    runEnd = idx + 1
+                } else {
+                    encodeUISlice(runStart..<runEnd, activeSceneTexture: activeLensTex)
+                    runStart = idx
+                    runEnd = idx + 1
+                }
+            }
+            if runStart >= 0 && runEnd > runStart {
+                encodeUISlice(runStart..<runEnd, activeSceneTexture: activeLensTex)
+            }
+            layerFrameU.lensBackdropRectPx = .zero
+            layerFrameU.lensBackdropValidPx = .zero
+        }
+
         let orderedGroups = layerIdx < scene.layerOrderedGroups.count ? scene.layerOrderedGroups[layerIdx] : []
         if orderedGroups.isEmpty {
             // Fast batched path: 0 overhead on standard layers.
             if uiRange.count > 0 { encodeUIRange(0..<uiRange.count) }
             if !quads.isEmpty { encodeQuadRange(0..<quads.count) }
             encodeGlyphBatches(pageBatches)
+            encodeDeferredLensRun(
+                indices: deferredLiftIndices,
+                tex: lensBackdropTex,
+                rectPx: lensBackdropRectPx,
+                validPx: lensBackdropValidPx
+            )
         } else {
-            // Atomic ordered-group path: each slice draws UI → Cards → Glyphs strictly in order.
+            // Atomic ordered-group path: each slice draws UI → Cards → Glyphs → slice-owned lifted lenses strictly in order.
             var sliceBatches: [GlyphBatchRange] = []
             sliceBatches.reserveCapacity(pageBatches.count)
-            for slice in orderedGroups {
+            for (sliceIdx, slice) in orderedGroups.enumerated() {
+                if let maxSlice = maxOrderedSliceIndex, sliceIdx > maxSlice { break }
                 let uLo = max(0, min(uiRange.count, slice.uiRange.lowerBound))
                 let uHi = max(uLo, min(uiRange.count, slice.uiRange.upperBound))
                 if uHi > uLo { encodeUIRange(uLo..<uHi) }
@@ -2437,6 +2908,15 @@ public final class Compositor {
                     if !sliceBatches.isEmpty {
                         encodeGlyphBatches(sliceBatches)
                     }
+                }
+
+                if let sp = orderedSliceLiftPlans?[sliceIdx] {
+                    encodeDeferredLensRun(
+                        indices: sp.deferredLensIndices,
+                        tex: sp.lensTex,
+                        rectPx: sp.backdropRectPx,
+                        validPx: sp.backdropValidPx
+                    )
                 }
             }
         }

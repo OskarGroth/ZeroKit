@@ -72,8 +72,18 @@ public struct SliderBehavior: Equatable, Sendable {
     public var largeStep: Float
     public var knobWidthPt: CGFloat
     public var isDisabled: Bool
+    /// Enables rubber-band visual overscroll past 0/1 endpoints (defaults to `false` on macOS matching
+    /// live `NSSlider` strict track clamping, and `true` on iOS matching iOS 26 `UISlider`).
+    public var allowsOverscroll: Bool
     public private(set) var isDragging: Bool = false
+    /// Soft rubber-band horizontal visual overscroll (pt) while dragging past the 0/1 track endpoints.
+    /// `value` remains strictly clamped to `range`; skins may offset the lifted glass lens visually by this amount.
+    public private(set) var overscrollPt: CGFloat = 0
+    /// Smoothed horizontal drag velocity (pt/s) for Liquid Glass velocity-stretch deformation; resets to 0 on release.
+    public private(set) var dragVelocityPtPerSec: Float = 0
     private var valueBeforeDrag: Float?
+    private var lastDragX: CGFloat = 0
+    private var lastDragTime: Double = 0
 
     public init(
         id: String,
@@ -91,6 +101,11 @@ public struct SliderBehavior: Equatable, Sendable {
         self.largeStep = max(self.step, largeStep ?? (span * 0.1))
         self.knobWidthPt = max(4, knobWidthPt)
         self.isDisabled = isDisabled
+        #if os(macOS)
+        self.allowsOverscroll = false
+        #else
+        self.allowsOverscroll = true
+        #endif
         self.value = Self.clamp(value, to: range)
     }
 
@@ -162,6 +177,10 @@ public struct SliderBehavior: Equatable, Sendable {
         // A repeated pointer-down mid-drag must not replace the value a cancel rolls back to.
         if !isDragging { valueBeforeDrag = value }
         isDragging = true
+        overscrollPt = 0
+        dragVelocityPtPerSec = 0
+        lastDragX = pointPt.x
+        lastDragTime = ProcessInfo.processInfo.systemUptime
         let n = normalizedValue(forPointerX: pointPt.x, in: trackRect)
         _ = setNormalized(n, snapToStep: snapToStep)
         return true
@@ -175,7 +194,26 @@ public struct SliderBehavior: Equatable, Sendable {
         snapToStep: Bool = false
     ) -> Bool {
         guard isDragging, !isDisabled, !trackRect.isEmpty else { return false }
-        let n = normalizedValue(forPointerX: pointPt.x, in: trackRect)
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = max(0.004, now - lastDragTime)
+        let instVel = Float((pointPt.x - lastDragX) / CGFloat(dt))
+        let clampedVel = max(-2400, min(2400, instVel.isFinite ? instVel : 0))
+        dragVelocityPtPerSec = dragVelocityPtPerSec * 0.45 + clampedVel * 0.55
+        lastDragX = pointPt.x
+        lastDragTime = now
+        let geom = geometry(in: trackRect)
+        let minCenter = geom.knobCenterX(normalized: 0)
+        let maxCenter = geom.knobCenterX(normalized: 1)
+        if allowsOverscroll && pointPt.x < minCenter {
+            let d = minCenter - pointPt.x
+            overscrollPt = -6.0 * (1.0 - exp(-d / 24.0))
+        } else if allowsOverscroll && pointPt.x > maxCenter {
+            let d = pointPt.x - maxCenter
+            overscrollPt = 6.0 * (1.0 - exp(-d / 24.0))
+        } else {
+            overscrollPt = 0
+        }
+        let n = geom.normalized(forPointerX: pointPt.x)
         return setNormalized(n, snapToStep: snapToStep)
     }
 
@@ -188,6 +226,10 @@ public struct SliderBehavior: Equatable, Sendable {
     public mutating func handlePointerUp(cancelled: Bool = false) -> InteractionResult {
         guard isDragging else { return .ignored }
         isDragging = false
+        overscrollPt = 0
+        dragVelocityPtPerSec = 0
+        lastDragX = 0
+        lastDragTime = 0
         let start = valueBeforeDrag ?? value
         valueBeforeDrag = nil
         let changed = abs(value - start) > 1e-6
@@ -255,12 +297,21 @@ public struct ToggleBehavior: Equatable, Sendable {
     public let id: String
     public var state: CheckState
     public var isDisabled: Bool
+    /// Enables rubber-band visual overscroll past off/on track ends (defaults to `false` on macOS
+    /// matching live `NSSwitch` strict clamping, and `true` on iOS matching iOS 26 `UISwitch`).
+    public var allowsOverscroll: Bool
     /// `true` from pointer-down until release or cancel.
     public private(set) var isPressed: Bool = false
     /// Live `0...1` thumb position while dragging; `nil` when the thumb should rest at `state`.
     public private(set) var dragProgress: Float?
+    /// Soft rubber-band horizontal visual overscroll (pt) while dragging past off/on ends.
+    public private(set) var overscrollPt: CGFloat = 0
+    /// Smoothed horizontal drag velocity (pt/s) for Liquid Glass velocity-stretch deformation.
+    public private(set) var dragVelocityPtPerSec: Float = 0
     private var drag = DragSession(thresholdPt: 3, axis: .horizontal)
     private var startOn = false
+    private var lastDragX: CGFloat = 0
+    private var lastDragTime: Double = 0
 
     /// `true` once a press has moved far enough horizontally to drag the thumb.
     public var isDragging: Bool { dragProgress != nil }
@@ -270,13 +321,26 @@ public struct ToggleBehavior: Equatable, Sendable {
         set { state = newValue ? .on : .off }
     }
 
-    public init(id: String, state: CheckState = .off, isDisabled: Bool = false) {
+    public init(
+        id: String,
+        state: CheckState = .off,
+        isDisabled: Bool = false
+    ) {
         self.id = id
         self.state = state
         self.isDisabled = isDisabled
+        #if os(macOS)
+        self.allowsOverscroll = false
+        #else
+        self.allowsOverscroll = true
+        #endif
     }
 
-    public init(id: String, isOn: Bool, isDisabled: Bool = false) {
+    public init(
+        id: String,
+        isOn: Bool,
+        isDisabled: Bool = false
+    ) {
         self.init(id: id, state: isOn ? .on : .off, isDisabled: isDisabled)
     }
 
@@ -302,6 +366,10 @@ public struct ToggleBehavior: Equatable, Sendable {
         drag.begin(at: pointPt)
         startOn = isOn
         dragProgress = nil
+        overscrollPt = 0
+        dragVelocityPtPerSec = 0
+        lastDragX = pointPt.x
+        lastDragTime = ProcessInfo.processInfo.systemUptime
         isPressed = true
         return true
     }
@@ -311,7 +379,22 @@ public struct ToggleBehavior: Equatable, Sendable {
     @discardableResult
     public mutating func handlePointerDrag(to pointPt: CGPoint, travelPt: CGFloat) -> Bool {
         guard isPressed, !isDisabled, drag.update(to: pointPt) else { return false }
-        let raw = (startOn ? 1 : 0) + drag.translation.width / max(1, travelPt)
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = max(0.004, now - lastDragTime)
+        let instVel = Float((pointPt.x - lastDragX) / CGFloat(dt))
+        let clampedVel = max(-2400, min(2400, instVel.isFinite ? instVel : 0))
+        dragVelocityPtPerSec = dragVelocityPtPerSec * 0.45 + clampedVel * 0.55
+        lastDragX = pointPt.x
+        lastDragTime = now
+        let effTravel = max(1, travelPt)
+        let raw = (startOn ? 1 : 0) + drag.translation.width / effTravel
+        if allowsOverscroll && raw < 0 {
+            overscrollPt = -4.5 * (1.0 - exp(-(-raw * effTravel) / 18.0))
+        } else if allowsOverscroll && raw > 1 {
+            overscrollPt = 4.5 * (1.0 - exp(-((raw - 1) * effTravel) / 18.0))
+        } else {
+            overscrollPt = 0
+        }
         let next = raw.isFinite ? Float(max(0, min(1, raw))) : (startOn ? 1 : 0)
         let changed = dragProgress != next
         dragProgress = next
@@ -326,6 +409,10 @@ public struct ToggleBehavior: Equatable, Sendable {
         let next = dragProgress.map { $0 >= 0.5 } ?? !startOn
         isPressed = false
         dragProgress = nil
+        overscrollPt = 0
+        dragVelocityPtPerSec = 0
+        lastDragX = 0
+        lastDragTime = 0
         drag.end()
         guard !cancelled, !isDisabled else { return .cancelled(valueChanged: false) }
         let nextState: CheckState = next ? .on : .off
@@ -370,6 +457,31 @@ public struct ChoiceGroupBehavior: Equatable, Sendable {
     public var orientation: ControlOrientation
     public var loop: Bool
     public var activateOnFocus: Bool
+    /// `true` while a pointer/touch press or scrub gesture is active on the choice group.
+    public private(set) var isPressed: Bool = false
+    /// `true` once a press has crossed the horizontal drag threshold to scrub across segments.
+    public private(set) var isDragging: Bool = false
+    /// Live horizontal center (pt) of the lifted glass selection lens during drag-scrub; `nil` at rest.
+    public private(set) var scrubCenterXPt: CGFloat? = nil
+    /// Soft rubber-band horizontal visual overscroll (pt) when dragging past the leading/trailing segment.
+    public private(set) var overscrollPt: CGFloat = 0
+    /// Smoothed horizontal drag velocity (pt/s) for Liquid Glass droplet stretch; resets to 0 on release.
+    public private(set) var dragVelocityPtPerSec: Float = 0
+    /// Item ID currently pressed during an active pointer press/scrub; `nil` at rest.
+    public private(set) var pressedItemID: String? = nil
+    /// Index of the visually targeted segment: tracks `pressedItemID` immediately on press-and-hold
+    /// (matching macOS 27.0.1 `NSSegmentedControl`), falling back to `selectedIndex` at rest.
+    public var visualSelectedIndex: Int {
+        if isPressed && !isDragging, let pid = pressedItemID,
+           let idx = items.firstIndex(where: { $0.id == pid && !$0.isDisabled }) {
+            return idx
+        }
+        return selectedIndex
+    }
+    private var selectedIDBeforeDrag: String? = nil
+    private var dragStartPt: CGPoint = .zero
+    private var lastDragX: CGFloat = 0
+    private var lastDragTime: Double = 0
     private var typeahead = TypeaheadState()
 
     public init(
@@ -446,14 +558,150 @@ public struct ChoiceGroupBehavior: Equatable, Sendable {
         return hitID(forItemID: items[index].id)
     }
 
-    /// Handles roving arrow keys (`←/→` or `↑/↓`), `Home`/`End`, `Space`/`Return`, and buffered prefix typeahead
-    /// timed by `now`. Returns the new focused hit ID if handled.
+    /// Begins a press / drag-scrub session on a horizontal tab bar or segmented control.
+    /// `segmentRects` must match `items` 1:1 in rendered screen coordinates (naturally RTL-safe).
+    @discardableResult
+    public mutating func handlePointerDown(
+        at pointPt: CGPoint,
+        segmentRects: [CGRect],
+        trackRect: CGRect,
+        clipRect: CGRect? = nil,
+        now: Double = ProcessInfo.processInfo.systemUptime
+    ) -> Bool {
+        guard segmentRects.count == items.count, !trackRect.isEmpty else { return false }
+        var hitTrack = trackRect
+        if let clipRect { hitTrack = hitTrack.intersection(clipRect) }
+        guard !hitTrack.isNull, !hitTrack.isEmpty, hitTrack.contains(pointPt) else { return false }
+
+        var hitIdx: Int? = nil
+        for (i, r) in segmentRects.enumerated() where r.contains(pointPt) {
+            hitIdx = i
+            break
+        }
+        if hitIdx == nil {
+            var bestDist = CGFloat.greatestFiniteMagnitude
+            for (i, r) in segmentRects.enumerated() where !items[i].isDisabled {
+                let d = abs(pointPt.x - r.midX)
+                if d < bestDist { bestDist = d; hitIdx = i }
+            }
+        }
+        guard let idx = hitIdx, !items[idx].isDisabled else { return false }
+        if !isPressed {
+            selectedIDBeforeDrag = selectedID
+        }
+        isPressed = true
+        isDragging = false
+        pressedItemID = items[idx].id
+        scrubCenterXPt = nil
+        overscrollPt = 0
+        dragVelocityPtPerSec = 0
+        dragStartPt = pointPt
+        lastDragX = pointPt.x
+        lastDragTime = now
+        return true
+    }
+
+    /// Updates a live drag-scrub across segments, computing smooth `scrubCenterXPt`, velocity,
+    /// rubber-band overscroll, and live `selectedID` handoff across enabled segments.
+    @discardableResult
+    public mutating func handlePointerDrag(
+        to pointPt: CGPoint,
+        segmentRects: [CGRect],
+        trackRect: CGRect,
+        now: Double = ProcessInfo.processInfo.systemUptime
+    ) -> Bool {
+        guard isPressed, pointPt.x.isFinite, segmentRects.count == items.count, !segmentRects.isEmpty else { return false }
+        if !isDragging && abs(pointPt.x - dragStartPt.x) >= 3.0 {
+            isDragging = true
+        }
+        let dt = max(0.004, now - lastDragTime)
+        let instVel = Float((pointPt.x - lastDragX) / CGFloat(dt))
+        let clampedVel = max(-2400, min(2400, instVel.isFinite ? instVel : 0))
+        dragVelocityPtPerSec = dragVelocityPtPerSec * 0.45 + clampedVel * 0.55
+        lastDragX = pointPt.x
+        lastDragTime = now
+
+        guard isDragging else { return false }
+        let minCenter = segmentRects.map(\.midX).min() ?? trackRect.minX
+        let maxCenter = segmentRects.map(\.midX).max() ?? trackRect.maxX
+        let clampedCenter: CGFloat
+        if pointPt.x < minCenter {
+            let d = minCenter - pointPt.x
+            overscrollPt = -10.0 * (1.0 - exp(-d / 28.0))
+            clampedCenter = minCenter
+        } else if pointPt.x > maxCenter {
+            let d = pointPt.x - maxCenter
+            overscrollPt = 10.0 * (1.0 - exp(-d / 28.0))
+            clampedCenter = maxCenter
+        } else {
+            overscrollPt = 0
+            clampedCenter = pointPt.x
+        }
+        scrubCenterXPt = clampedCenter + overscrollPt
+
+        var bestIdx: Int? = nil
+        var bestDist = CGFloat.greatestFiniteMagnitude
+        for (i, r) in segmentRects.enumerated() where !items[i].isDisabled {
+            let d = abs(pointPt.x - r.midX)
+            if d < bestDist { bestDist = d; bestIdx = i }
+        }
+        if let idx = bestIdx {
+            return select(index: idx)
+        }
+        return false
+    }
+
+    /// Commits or cancels an active press/drag-scrub gesture.
+    @discardableResult
+    public mutating func handlePointerUp(
+        at pointPt: CGPoint? = nil,
+        segmentRects: [CGRect] = [],
+        cancelled: Bool = false
+    ) -> InteractionResult {
+        guard isPressed else { return .ignored }
+        let wasDragging = isDragging
+        let startID = selectedIDBeforeDrag ?? selectedID
+        let tapTargetID = pressedItemID
+        isPressed = false
+        isDragging = false
+        scrubCenterXPt = nil
+        overscrollPt = 0
+        dragVelocityPtPerSec = 0
+        pressedItemID = nil
+        selectedIDBeforeDrag = nil
+        dragStartPt = .zero
+        lastDragX = 0
+        lastDragTime = 0
+        if cancelled {
+            let changed = (selectedID != startID)
+            selectedID = startID
+            return .cancelled(valueChanged: changed)
+        }
+        if !wasDragging, let tapID = tapTargetID {
+            var releasedInside = true
+            if let pt = pointPt, segmentRects.count == items.count,
+               let idx = items.firstIndex(where: { $0.id == tapID }) {
+                releasedInside = segmentRects[idx].insetBy(dx: -6, dy: -8).contains(pt)
+            }
+            if releasedInside {
+                _ = select(id: tapID)
+            }
+        }
+        return .committed(valueChanged: selectedID != startID)
+    }
+
+    /// Handles roving arrow keys (`←/→` or `↑/↓`), `Home`/`End`, `Space`/`Return`, `Escape` drag cancel,
+    /// and buffered prefix typeahead timed by `now`. Returns the new focused hit ID if handled.
     public mutating func handleKeyDown(
         _ event: KeyEvent,
         focusedHitID: String?,
         isRTL: Bool = false,
         now: Double = ProcessInfo.processInfo.systemUptime
     ) -> (handled: Bool, newFocusedHitID: String?) {
+        if event.keyCode == 53 && isPressed {
+            _ = handlePointerUp(cancelled: true)
+            return (true, focusedHitID)
+        }
         guard let focusedItemID = focusedHitID.flatMap({ itemID(forHitID: $0) }),
               let current = items.firstIndex(where: { $0.id == focusedItemID }) else {
             return (false, nil)

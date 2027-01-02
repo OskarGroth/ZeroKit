@@ -2,6 +2,23 @@ import CoreGraphics
 import Foundation
 import ZeroKitCore
 
+/// Resolved spring-animated press + post-release `1x -> 4x` expanding glow ripple state for interactive
+/// Liquid Glass buttons (`.buttonStyle(.glass)` & `.glassEffect(.regular.interactive())`).
+public struct GlassPressPresentation: Equatable, Sendable {
+    /// Spring-animated `[0, 1]` press progress driving uniform `1 + 2.5 / max(w, h)` swell and `±0.080` press wash.
+    public let pressProgress: Float
+    /// Post-release `[0, 1]` radial glow dissipation progress (`0` = pressed `1x` radius, `0..1` = expanding `1x -> 4x` fade).
+    public let rippleProgress: Float
+    /// Latched pointer coordinates in points (stays valid after mouse-up so the release ripple expands from the release point).
+    public let pointerPt: CGPoint?
+
+    public init(pressProgress: Float, rippleProgress: Float, pointerPt: CGPoint?) {
+        self.pressProgress = pressProgress
+        self.rippleProgress = rippleProgress
+        self.pointerPt = pointerPt
+    }
+}
+
 /// Keyed cache of presentation springs for ZeroKitUI controls (`MacOSControls`, `*Atom`, custom micro-interactions):
 /// switch travel, `LiftLayer` lens inflation, segmented indicators, disclosure cards.
 ///
@@ -16,7 +33,15 @@ import ZeroKitCore
 /// - Under reduce motion, or while a switch thumb is pinned to the pointer, syncing also moves the spring straight
 ///   to its target, as does a non-finite value or velocity. That still changes only what is drawn.
 public final class ControlStateStore {
+    private struct GlassRippleState {
+        var wasPressed: Bool = false
+        var rippleT: Float = 0.0
+        var active: Bool = false
+        var lastPointerPt: CGPoint? = nil
+    }
+
     private var springs: [String: Spring1D] = [:]
+    private var glassRipples: [String: GlassRippleState] = [:]
 
     public init() {}
 
@@ -114,6 +139,73 @@ public final class ControlStateStore {
         return max(0.0, min(1.0, val))
     }
 
+    /// Resolves an auto-settling volume-preserving horizontal velocity stretch `(scaleX, scaleY)` for a
+    /// lifted Liquid Glass droplet while scrubbing, snapping cleanly to `(1, 1)` under Reduce Motion and
+    /// settling back to `(1, 1)` at `0 Hz` idle once the drag ends.
+    public func resolveVelocityStretch(
+        id: String,
+        velocityPtPerSec: Float,
+        isActive: Bool,
+        reduceMotion: Bool = false
+    ) -> SIMD2<Float> {
+        guard !reduceMotion else {
+            _ = spring(id: "__zk_stretch_\(id)", target: 0, response: 0.24, dampingFraction: 0.68, epsilon: 0.002, reduceMotion: true)
+            return SIMD2<Float>(1, 1)
+        }
+        let speed = isActive && velocityPtPerSec.isFinite ? min(1.0, abs(velocityPtPerSec) / 900.0) : 0.0
+        let targetStretch = speed * 0.14
+        let s = max(-0.08, min(0.18, spring(
+            id: "__zk_stretch_\(id)",
+            target: targetStretch,
+            response: 0.24,
+            dampingFraction: 0.68,
+            epsilon: 0.002,
+            reduceMotion: false
+        )))
+        return SIMD2<Float>(1.0 + s, max(0.86, 1.0 - s * 0.42))
+    }
+
+    /// Resolves spring-animated press (`0...1`) and post-release `1x -> 4x` radial ripple dissipation (`0...1`)
+    /// for interactive Liquid Glass buttons (`ButtonAtom(.glass)` / `.glassEffect(.regular.interactive())`).
+    /// Under Reduce Motion, snaps cleanly without ripple animation; settles to `0 Hz` idle once complete.
+    public func resolveGlassPress(
+        id: String,
+        isPressed: Bool,
+        pointerPt: CGPoint? = nil,
+        reduceMotion: Bool = false
+    ) -> GlassPressPresentation {
+        let press = max(0, min(1, spring(
+            id: "__zk_gpress_\(id)",
+            target: isPressed ? 1.0 : 0.0,
+            response: 0.20,
+            dampingFraction: 0.84,
+            epsilon: 0.003,
+            reduceMotion: reduceMotion
+        )))
+        var st = glassRipples[id] ?? GlassRippleState()
+        if isPressed {
+            if let pt = pointerPt, pt.x.isFinite, pt.y.isFinite {
+                st.lastPointerPt = pt
+            }
+            st.rippleT = 0.0
+            st.active = false
+        } else if st.wasPressed && !reduceMotion {
+            // Pointer just released: trigger exact macOS 27 `1x -> 4x` expanding glow dissipation (~0.28s)
+            st.rippleT = 0.01
+            st.active = true
+        } else if reduceMotion {
+            st.rippleT = 0.0
+            st.active = false
+        }
+        st.wasPressed = isPressed
+        glassRipples[id] = st
+        return GlassPressPresentation(
+            pressProgress: press,
+            rippleProgress: st.active ? st.rippleT : 0.0,
+            pointerPt: isPressed ? (pointerPt ?? st.lastPointerPt) : st.lastPointerPt
+        )
+    }
+
     /// Snaps a keyed spring immediately to `value` with zero velocity.
     public func snap(id: String, to value: Float, stiffness: Float = 500, damping: Float = 36) {
         let safe = value.isFinite ? value : 0
@@ -122,11 +214,14 @@ public final class ControlStateStore {
         springs[id] = Spring1D(value: safe, target: safe, stiffness: safeStiff, damping: safeDamp)
     }
 
-    /// Removes cached spring state for a single control `id` (including namespaced switch/lift springs).
+    /// Removes cached spring state for a single control `id` (including namespaced switch/lift/stretch/glass-press springs).
     public func remove(id: String) {
         springs.removeValue(forKey: id)
         springs.removeValue(forKey: "__zk_switch_\(id)")
         springs.removeValue(forKey: "__zk_lift_\(id)")
+        springs.removeValue(forKey: "__zk_stretch_\(id)")
+        springs.removeValue(forKey: "__zk_gpress_\(id)")
+        glassRipples.removeValue(forKey: id)
     }
 
     /// Drops any spring keys not present in `activeKeys` to keep dynamic lists memory-bounded.
@@ -139,16 +234,23 @@ public final class ControlStateStore {
             if key.hasPrefix("__zk_lift_") {
                 return activeKeys.contains(String(key.dropFirst("__zk_lift_".count)))
             }
+            if key.hasPrefix("__zk_stretch_") {
+                return activeKeys.contains(String(key.dropFirst("__zk_stretch_".count)))
+            }
+            if key.hasPrefix("__zk_gpress_") {
+                return activeKeys.contains(String(key.dropFirst("__zk_gpress_".count)))
+            }
             return false
         }
+        glassRipples = glassRipples.filter { activeKeys.contains($0.key) }
     }
 
-    /// `true` when every tracked control spring is settled (0 Hz idle).
+    /// `true` when every tracked control spring and glass ripple is settled (0 Hz idle).
     public var isSettled: Bool {
-        springs.values.allSatisfy(\.isSettled)
+        springs.values.allSatisfy(\.isSettled) && !glassRipples.values.contains(where: \.active)
     }
 
-    /// Steps every active spring in the store; returns `true` only while at least one spring is still moving.
+    /// Steps every active spring and glass ripple in the store; returns `true` only while animating.
     @discardableResult
     public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
         let safeDt = max(0, min(0.05, dt.isFinite ? dt : 0))
@@ -158,6 +260,24 @@ public final class ControlStateStore {
         while i != springs.endIndex {
             if Self.advance(&springs.values[i], dt: safeDt, reduceMotion: reduceMotion) { active = true }
             springs.formIndex(after: &i)
+        }
+        var r = glassRipples.startIndex
+        while r != glassRipples.endIndex {
+            if glassRipples.values[r].active {
+                if reduceMotion {
+                    glassRipples.values[r].active = false
+                    glassRipples.values[r].rippleT = 0.0
+                } else {
+                    glassRipples.values[r].rippleT += safeDt / 0.28
+                    if glassRipples.values[r].rippleT >= 1.0 {
+                        glassRipples.values[r].rippleT = 0.0
+                        glassRipples.values[r].active = false
+                    } else {
+                        active = true
+                    }
+                }
+            }
+            glassRipples.formIndex(after: &r)
         }
         return active
     }
@@ -178,6 +298,7 @@ public final class ControlStateStore {
     /// Removes all stored animation state.
     public func reset() {
         springs.removeAll(keepingCapacity: true)
+        glassRipples.removeAll(keepingCapacity: true)
     }
 }
 

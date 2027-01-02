@@ -328,7 +328,7 @@ public struct ShaderLibraryOverride: Sendable {
     public let precompiledDataProvider: @Sendable (UInt64) -> DispatchData?
     public let cardVertexFunction: String
     public let cardFragmentFunction: String
-    /// Optional explicit textured-quad shader ABI version assertion (v2 only in ZeroKit 3.0+):
+    /// Optional explicit textured-quad shader ABI version assertion (v2 only in ZeroKit 2.2+):
     /// - `nil` (default): automatically validated via Metal pipeline reflection against the v2 ABI.
     /// - `2`: 8-slot multi-texture 192-byte `TexturedQuadInstanceGPU` (`rgba[0..7]` at 0..7, `videoY` at 8, `videoCbCr` at 9).
     /// Legacy v1 (single-texture 176-byte) overrides are rejected; migrate overrides to `TexturedQuadInstance` / `TexturedQuadVertexOut` v2.
@@ -1452,7 +1452,8 @@ public final class CompositorSharedResources {
                     )
                 }
                 let expectedUniformMembers: [(offset: Int, type: MTLDataType)] = [
-                    (0, .float2), (8, .float2), (16, .float4)
+                    (0, .float2), (8, .float2), (16, .float4),
+                    (32, .float4), (48, .float4), (64, .float4)
                 ]
                 guard uStruct.members.count == expectedUniformMembers.count else {
                     throw CompositorError.failedToCompileShaders(

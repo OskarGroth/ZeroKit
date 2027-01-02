@@ -11,12 +11,12 @@ Interaction flows **Input → Behaviors → Skins (`ZeroKitUI`) → Blocks**: ho
 
 Use it either way:
 
-1. **Import as a SwiftPM library** — add `"ZeroKitUI"` to your target's dependencies and `import ZeroKitUI` to use the 14 reusable components, `ControlStateStore`, `LayoutScope`, and `MacOSControls` directly.
+1. **Import as a SwiftPM library** — add `"ZeroKitUI"` to your target's dependencies and `import ZeroKitUI` to use the 15 reusable components, `ControlStateStore`, `LayoutScope`, and `MacOSControls` directly.
 2. **Copy-and-own (`shadcn/ui` style)** — run `swift run zerokit add <slug> <DestDir>` (e.g. `swift run zerokit add button window-toolbar sidebar diff-viewer <DestDir>`) to copy any standalone `.swift` file directly into your app and customize every pixel, transition, and shader. Companions declared in `BlueprintRegistry` (`ControlStateStore.swift`, `MacOSControls.swift`, `ButtonAtom.swift`) are copied automatically so every copied component compiles standalone against `ZeroKitCore` alone.
 
 ### Component Usage Rules
 
-- **Reuse canonical primitives instead of hand-rolling controls:** Use `ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom`, `MacOSControls.draw*` (including `drawGlassToolbarButton` / `drawGlassToolbarGroup`), `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar.drawPanel`/`drawRow`, `CommandPalette`, and `SplitView`.
+- **Reuse canonical primitives instead of hand-rolling controls:** Use `ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom`, `MacOSControls.draw*` (including `drawGlassToolbarButton` / `drawGlassToolbarGroup`), `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar.drawPanel`/`drawRow`, `CommandPalette`, `SplitView`, and `GlassEffectContainer`.
 - **Behaviors own interaction, skins only draw:** Send pointer down/drag/up (with `cancelled:`) and `handleKeyDown` (Escape cancels a drag) to `SliderBehavior` / `ToggleBehavior`, using the track rect the skin returned. `SliderAtom.draw` and `MacOSControls.drawSlider` return the exact drawn track, not the larger registered hit region, so pressing the thumb never moves it; pass a custom thumb width as the same `knobWidthPt` to both. Act on the `InteractionResult`: persist or record undo on `.isCommitted`, restore app state on `.isCancelled`. A custom slider thumb should draw from `behavior.geometry(in:)`. Keep the same behavior instance until the drag ends, because it holds the rollback value.
 - **`ControlStateStore` is a presentation cache:** Drawing never changes interaction state (values, presses, drags). A skin given a `state:` store may lazily create a spring and sync its target to the value being drawn; only `step(dt:)` advances springs, and nothing flows back into behaviors or app state.
 - **Keep `ControlStateStore` stepped for `0 Hz` idle:** Drive spring animations by returning `controls.step(dt: dt)` from `step(dt:viewportPt:now:)`; once settled, `CADisplayLink` pauses automatically at `0 Hz`.
@@ -24,7 +24,7 @@ Use it either way:
 - **Use atomic `Ink` and `ctx.palette.isLight` on glass:** Draw text and SF Symbols on Liquid Glass via `ctx.glassInk(.primary)` / `ctx.glassInk(.secondary)` (`ctx.ink(_:on: .glass)`) and `ctx.drawText(..., ink:)` / `ctx.drawLabel(...)`. Never read `ctx.hostIsLightMode` inside components or blocks (`swift run zerokit lint` enforces this).
 - **Blocks are copy-and-own only:** `Sources/ZeroKitBlocks/` is an internal target and is NOT exported by `import ZeroKitUI`. Scaffold via `swift run zerokit init MyApp ./MyApp --block <slug>` or copy via `swift run zerokit add <slug> <DestDir>`.
 
-## 14 Pure-`ZeroKitCore` Copy-and-Own Components
+## 15 Pure-`ZeroKitCore` Copy-and-Own Components
 
 ### Controls (`Components/Controls/`)
 
@@ -51,6 +51,7 @@ Use it either way:
 | 12 | **Floating Sidebar** | `sidebar`, `floating-sidebar` | `Components/Chrome/FloatingSidebar.swift` | Authentic macOS 27 `sidebarGlass` floating panel, 120 Hz collapsible spring width, gliding active pill (`MorphGroup`), and content clearance rect. |
 | 13 | **Command Palette** | `command-palette` | `Components/Chrome/CommandPalette.swift` | `OverlayManager`-backed `⌘K` command palette + viewport-clamped auto-flipping Liquid Glass popover with fuzzy search and focus restoration (list drawn by `ComboboxAtom`, copied along by `zerokit add`). |
 | 14 | **Split View** | `split-view`, `split-inspector` | `Components/Chrome/SplitView.swift` | Resizable multi-pane workspace (`SplitLayout`) with collapsible inspector rail, live divider drag (`ResizeBehavior`: arrow keys, double-click reset, Escape cancel), and coalesced undo/redo. |
+| 15 | **Glass Effect Container** | `glass-container`, `glass-morph` | `Components/Chrome/GlassEffectContainer.swift` | Apple macOS 26/27 Liquid Glass morph container uniting neighboring capsules or morphing a glass button into an expanded pill/popover via GPU smooth-min SDF blending (`addLiquidField`). |
 
 ## 18 Pure-`ZeroKitCore` Copy-and-Own Blocks (`Sources/ZeroKitBlocks/`)
 

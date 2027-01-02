@@ -472,4 +472,759 @@ final class GlassParityAuditTests: XCTestCase {
         XCTAssertLessThan(eraHit.rectPt.maxY, toolHit.rectPt.minY, "Era Scrubber bar must sit strictly above the Canvas bottom tool dock with zero overlap")
         XCTAssertFalse(scene.layerUI[RenderLayer.shellOverlay.rawValue].isEmpty, "Era Scrubber must render on .shellOverlay above tab-local .overlay HUDs")
     }
+
+    /// Verifies Mode 7 `uiLensFragmentSource` parity between Core & Showcase and zero ROI allocations at rest.
+    func testMode7LiftLensSourceParityAndZeroCostAtRest() throws {
+        XCTAssertTrue(
+            ShowcaseShaderSource.source.contains(ZeroKitShaderSource.uiLensFragmentSource),
+            "ShowcaseShaders must compile ZeroKitCore's canonical uiLensFragmentSource verbatim"
+        )
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable")
+        }
+        let comp = try Compositor(device: device, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let bar = LiquidGlassTabBar(tabs: [
+            .init(id: "library", title: "Library"),
+            .init(id: "favorites", title: "Favorites")
+        ], selectedID: "library")
+
+        let vp = CGSize(width: 360, height: 120)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        bar.draw(into: ctx, centerXPt: 180, topYPt: 42, hoveredID: nil, focusedID: nil, pressedID: nil, reduceMotion: true)
+        let restScene = ctx.finishScene()
+        XCTAssertTrue(restScene.liftLenses.isEmpty, "Resting tab bar must emit zero LiftLensRecords")
+        _ = try comp.encodeOffscreen(scene: restScene)
+        let restAllocCount = comp.lastMetrics.offscreenTargetAllocations
+
+        // Second rest frame must allocate zero additional offscreen targets
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        bar.draw(into: ctx, centerXPt: 180, topYPt: 42, hoveredID: nil, focusedID: nil, pressedID: nil, reduceMotion: true)
+        _ = try comp.encodeOffscreen(scene: ctx.finishScene())
+        XCTAssertEqual(comp.lastMetrics.offscreenTargetAllocations, restAllocCount)
+    }
+
+    /// Verifies lifted tab bar selection lens overflows the 36pt capsule, refracts parent glass + text on Layer >= 3,
+    /// stays finite on XDR `.rgba16Float`, honors `reduceTransparency` / `!isWindowKey`, supports RTL scrubbing, Escape rollback, and settles to 0 Hz.
+    func testTabBarLiftLensRefractionAccessibilityXDRAndScrubbing() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable")
+        }
+        let comp = try Compositor(device: device, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        comp.enableEDR = true
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 360, height: 120)
+
+        for isLight in [false, true] {
+            let bar = LiquidGlassTabBar(tabs: [
+                .init(id: "library", title: "Library"),
+                .init(id: "favorites", title: "Favorites")
+            ], selectedID: "library")
+
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0, edrHeadroom: 4.0)
+            ctx.backdrop.style = .solid
+            ctx.addRect(CGRect(origin: .zero, size: vp), fill: isLight ? SIMD4(0.92, 0.93, 0.95, 1) : SIMD4(0.08, 0.11, 0.15, 1), layer: .baseChrome)
+            let restTrack = bar.draw(into: ctx, centerXPt: 180, topYPt: 42, hoveredID: nil, focusedID: nil, pressedID: nil, reduceMotion: true)
+            let restImg = try comp.encodeOffscreen(scene: ctx.finishScene()).image
+            let restBmp = try bitmap(from: restImg)
+
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0, edrHeadroom: 4.0)
+            ctx.backdrop.style = .solid
+            ctx.addRect(CGRect(origin: .zero, size: vp), fill: isLight ? SIMD4(0.92, 0.93, 0.95, 1) : SIMD4(0.08, 0.11, 0.15, 1), layer: .baseChrome)
+            bar.draw(into: ctx, centerXPt: 180, topYPt: 42, hoveredID: nil, focusedID: nil, pressedID: "tab.library", reduceMotion: true)
+            let pressedScene = ctx.finishScene()
+            XCTAssertEqual(pressedScene.liftLenses.count, 1, "Pressed tab bar must emit a Pass 1.75 LiftLensRecord (isLight=\(isLight))")
+            let pressedImg = try comp.encodeOffscreen(scene: pressedScene).image
+            let pressedBmp = try bitmap(from: pressedImg)
+
+            // Verify overflowing glass droplet visibly extends past the 36pt bar top/bottom (y = 40..42pt -> 80..84px)
+            let overflowDiff = pressedBmp.maxAbsDiff(
+                from: restBmp,
+                rect: (Int(restTrack.minX * 2), Int((restTrack.minY - 2) * 2), Int(restTrack.midX * 2), Int(restTrack.minY * 2))
+            )
+            XCTAssertGreaterThan(overflowDiff, 8, "Lifted tab lens must visibly overflow the 36pt bar top edge (isLight=\(isLight))")
+
+            // Verify XDR half-float output is 100% finite (zero NaN/Inf)
+            let hdr = try comp.encodeOffscreenHalfFloat(scene: pressedScene)
+            XCTAssertTrue(hdr.rgbaFloat.allSatisfy(\.isFinite), "Pressed tab bar XDR output must have zero NaN/Inf (isLight=\(isLight))")
+
+            // Verify reduceTransparency & inactive window suppress lift lens completely
+            for (rt, key) in [(true, true), (false, false)] {
+                ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0, isWindowKey: key, reduceTransparency: rt)
+                bar.draw(into: ctx, centerXPt: 180, topYPt: 42, hoveredID: nil, focusedID: nil, pressedID: "tab.library", reduceMotion: true)
+                let fallbackScene = ctx.finishScene()
+                XCTAssertTrue(fallbackScene.liftLenses.isEmpty, "Lift lens must be suppressed when reduceTransparency=\(rt), isWindowKey=\(key)")
+                XCTAssertGreaterThan(fallbackScene.totalGlyphQuads, 0, "Tab labels must remain visible under reduceTransparency=\(rt), isWindowKey=\(key)")
+            }
+        }
+
+        // Verify RTL scrubbing, Escape rollback, and 0 Hz spring settle
+        let rtlBar = LiquidGlassTabBar(tabs: [
+            .init(id: "a", title: "Alpha"),
+            .init(id: "b", title: "Beta"),
+            .init(id: "c", title: "Gamma")
+        ], selectedID: "a")
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0, isRTL: true)
+        let track = rtlBar.draw(into: ctx, centerXPt: 180, topYPt: 42, hoveredID: nil, focusedID: nil, reduceMotion: true)
+        _ = ctx.finishScene()
+        // In RTL, "Alpha" is on the RIGHT and "Gamma" is on the LEFT; dragging from right to left selects "c"
+        XCTAssertTrue(rtlBar.handlePointerDown(at: CGPoint(x: track.maxX - 18, y: track.midY), now: 1.0))
+        rtlBar.handlePointerDrag(to: CGPoint(x: track.minX + 18, y: track.midY), now: 1.05)
+        XCTAssertEqual(rtlBar.selectedID, "c", "Dragging leftward in RTL must select trailing logical tab 'c'")
+        // Escape cancels scrub and rolls back to 'a'
+        XCTAssertTrue(rtlBar.handleKeyDown(KeyEvent(keyCode: 53, characters: "\u{1B}", modifiers: [])))
+        XCTAssertEqual(rtlBar.selectedID, "a", "Escape must roll back active tab scrub to pre-drag selection")
+        XCTAssertFalse(rtlBar.isInteracting)
+
+        // Advance springs until settled (0 Hz idle)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        rtlBar.draw(into: ctx, centerXPt: 180, topYPt: 42, hoveredID: nil, focusedID: nil, reduceMotion: false)
+        _ = ctx.finishScene()
+        var settled = false
+        for _ in 0..<180 {
+            if !rtlBar.step(dt: 1.0 / 60.0) { settled = true; break }
+        }
+        XCTAssertTrue(settled, "LiquidGlassTabBar springs must settle to 0 Hz idle")
+    }
+
+    /// Verifies Layer >= 3 (`.overlay` popover) switches & sliders genuinely refract their popover track
+    /// via Pass 1.75 ROI capture instead of punching through to Pass 0 background.
+    func testPopoverSwitchAndSliderLiftLensRefractsTrackNotPass0Background() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable")
+        }
+        let comp = try Compositor(device: device, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 320, height: 180)
+
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        // Distinct bright green Pass 0 backdrop behind the opaque dark popover
+        ctx.addRect(CGRect(origin: .zero, size: vp), fill: SIMD4<Float>(0.0, 0.95, 0.10, 1.0), layer: .baseChrome)
+        // Solid opaque dark popover card on `.overlay` (Layer 5)
+        let popRect = CGRect(x: 40, y: 20, width: 240, height: 140)
+        ctx.addRect(popRect, radiusPt: 14, fill: SIMD4<Float>(0.12, 0.13, 0.16, 1.0), layer: .overlay)
+        // Lifted ON switch (blue track) + lifted slider on `.overlay`
+        _ = ctx.macSwitch(id: "pop_sw", origin: CGPoint(x: 80, y: 48), progress: 1.0, liftProgress: 1.0, isOn: true, isPressed: true, layer: .overlay)
+        _ = ctx.macSlider(id: "pop_sl", rect: CGRect(x: 80, y: 108, width: 160, height: 16), value: 0.5, isDragging: true, liftProgress: 1.0, layer: .overlay)
+        let scene = ctx.finishScene()
+        XCTAssertEqual(scene.liftLenses.count, 2, "Both popover switch and slider must register Pass 1.75 LiftLensRecords on .overlay")
+
+        let bmp = try bitmap(from: try comp.encodeOffscreen(scene: scene).image)
+        // Sample center of lifted switch lens (origin 80,48 -> track midY=60pt -> 120px; lifted thumb center x≈116pt -> 232px)
+        let swCenter = bmp.rgb(232, 120)
+        XCTAssertGreaterThan(swCenter.z, swCenter.y + 30, "Lifted switch lens inside .overlay popover must refract the blue switch track, not punch through to green Pass 0 (got \(swCenter))")
+        // Sample center of lifted slider lens (x=160pt -> 320px, y=116pt -> 232px)
+        let slCenter = bmp.rgb(320, 232)
+        XCTAssertLessThan(slCenter.y, 175, "Lifted slider lens inside .overlay popover must refract popover/track, not punch through to bright green Pass 0 (got \(slCenter))")
+    }
+
+    /// Verifies bottom-edge `ScrollEdgePocket` renders cleanly along the bottom viewport band and stays SDR-clamped on `.rgba16Float`.
+    func testMultiEdgeBottomScrollEdgePocket() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable")
+        }
+        let comp = try Compositor(device: device)
+        comp.enableEDR = true
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 300, height: 220)
+
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 4.0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(origin: .zero, size: vp), fill: SIMD4<Float>(0.1, 0.1, 0.12, 1), layer: .baseChrome)
+        // High-frequency horizontal stripes across top & bottom
+        for y in stride(from: 0, to: 220, by: 8) {
+            ctx.addRect(CGRect(x: 0, y: CGFloat(y), width: vp.width, height: 4), fill: SIMD4<Float>(0.95, 0.95, 0.98, 1), layer: .baseChrome)
+        }
+        ctx.configureBottomScrollEdgeEffect(remainingScrollPt: 80, barHeightPt: 56)
+        let scene = ctx.finishScene()
+        XCTAssertTrue(scene.hasActiveScrollEdgePocket)
+        let out = try comp.encodeOffscreenHalfFloat(scene: scene)
+        var maxVal: Float = 0
+        for v in out.rgbaFloat {
+            XCTAssertTrue(v.isFinite)
+            maxVal = max(maxVal, v)
+        }
+        XCTAssertLessThanOrEqual(maxVal, 1.005, "Bottom ScrollEdgePocket must not push SDR stripes past 1.0 HDR")
+
+        let bmp = try bitmap(from: try comp.encodeOffscreen(scene: scene).image)
+        // Top stripes must stay crisp (high contrast between y=4px and y=12px), whereas bottom pocket smears stripes smoothly
+        let topContrast = abs(bmp.luma(300, 4) - bmp.luma(300, 12))
+        let bottomContrast = abs(bmp.luma(300, out.height - 12) - bmp.luma(300, out.height - 20))
+        XCTAssertGreaterThan(topContrast, 120, "Top region must remain sharp with bottom-only ScrollEdgePocket")
+        XCTAssertLessThan(bottomContrast, topContrast * 0.45, "Bottom ScrollEdgePocket must visibly blur bottom stripes")
+    }
+
+    /// Ground-truth pixel-calibrated regression test verified against live macOS 27.0.1 WindowServer
+    /// captures and QuartzCore `default.metallib` AIR (`glass_foreground_sdf_lpf`, `glass_background_sdf_all_lpf`).
+    func testReverseEngineeredLiftLensesAndInteractiveGlassGroundTruthParity() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable")
+        }
+        let comp = try Compositor(device: device, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let dumpDir = ProcessInfo.processInfo.environment["ZK_DUMP_GT_DIR"]
+
+        func saveIfRequested(_ image: CGImage, name: String) {
+            guard let dir = dumpDir, !dir.isEmpty else { return }
+            let url = URL(fileURLWithPath: dir).appendingPathComponent(name)
+            guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
+            CGImageDestinationAddImage(dest, image, nil)
+            CGImageDestinationFinalize(dest)
+        }
+
+        // 1. Slider (25x20pt, Black=0.10, zero chromatic aberration), Switch (50x31pt, Black=0),
+        //    and Interactive Glass Buttons (.buttonStyle(.glass) & .regular.interactive()) in Dark & Light.
+        let vp = CGSize(width: 520, height: 340)
+        for isLight in [false, true] {
+            let mode = isLight ? "light" : "dark"
+            let topBg = isLight
+                ? SIMD4<Float>(0.92, 0.93, 0.95, 1.0)
+                : SIMD4<Float>(26.0 / 255.0, 32.0 / 255.0, 41.0 / 255.0, 1.0)
+            let midGrey = SIMD4<Float>(0.50, 0.50, 0.50, 1.0)
+
+            func renderControls(
+                pressSwitch: Bool,
+                pressSlider: Bool,
+                pressGlassBtn: Bool,
+                pressInteractive: Bool
+            ) throws -> (CGImage, Bitmap) {
+                ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0, edrHeadroom: 1.0)
+                ctx.skipDefaultBackdrop = true
+                ctx.addRect(CGRect(x: 0, y: 0, width: vp.width, height: 176), fill: topBg, layer: .baseChrome)
+                ctx.addRect(CGRect(x: 0, y: 176, width: vp.width, height: vp.height - 176), fill: midGrey, layer: .baseChrome)
+
+                _ = ctx.macSwitch(
+                    id: "gt_sw",
+                    origin: CGPoint(x: 240, y: 70),
+                    progress: 1.0,
+                    liftProgress: pressSwitch ? 1.0 : 0.0,
+                    isOn: true,
+                    isPressed: pressSwitch,
+                    layer: .baseChrome
+                )
+                _ = ctx.macSlider(
+                    id: "gt_sl",
+                    rect: CGRect(x: 320, y: 74, width: 160, height: 16),
+                    value: 0.5,
+                    isDragging: pressSlider,
+                    liftProgress: pressSlider ? 1.0 : 0.0,
+                    layer: .baseChrome
+                )
+
+                // Glass Btn (`119x41pt`, `cr=6` matching SwiftUI `.buttonStyle(.glass)`)
+                let btnRect = CGRect(x: 145, y: 236, width: 119, height: 41)
+                ctx.pointerPositionPt = CGPoint(x: btnRect.midX, y: btnRect.midY)
+                ButtonAtom.draw(
+                    into: ctx,
+                    id: "gt_btn",
+                    title: "Glass Btn",
+                    variant: .glass,
+                    rectPt: btnRect,
+                    isPressed: pressGlassBtn,
+                    layer: .glassChrome
+                )
+
+                // `.glassEffect(.regular.interactive())` capsule (`102.5x33pt`, `cr=16.5`)
+                let intRect = CGRect(x: 280, y: 240, width: 102.5, height: 33)
+                let intScale: CGFloat = pressInteractive ? (1.0 + 2.5 / max(intRect.width, intRect.height)) : 1.0
+                let drawnIntRect = CGRect(
+                    x: intRect.midX - intRect.width * intScale * 0.5,
+                    y: intRect.midY - intRect.height * intScale * 0.5,
+                    width: intRect.width * intScale,
+                    height: intRect.height * intScale
+                )
+                ctx.addLiquidGlass(
+                    drawnIntRect,
+                    radiusPt: Float(drawnIntRect.height * 0.5),
+                    interactiveBloom: pressInteractive ? 1.0 : 0.0,
+                    interactivePointerPt: CGPoint(x: intRect.midX, y: intRect.midY),
+                    layer: .glassChrome
+                )
+                let scene = ctx.finishScene()
+                let img = try comp.encodeOffscreen(scene: scene).image
+                return (img, try bitmap(from: img))
+            }
+
+            let (restImg, restBmp) = try renderControls(pressSwitch: false, pressSlider: false, pressGlassBtn: false, pressInteractive: false)
+            let (swImg, swBmp) = try renderControls(pressSwitch: true, pressSlider: false, pressGlassBtn: false, pressInteractive: false)
+            let (slImg, slBmp) = try renderControls(pressSwitch: false, pressSlider: true, pressGlassBtn: false, pressInteractive: false)
+            let (gbImg, gbBmp) = try renderControls(pressSwitch: false, pressSlider: false, pressGlassBtn: true, pressInteractive: false)
+            let (inImg, inBmp) = try renderControls(pressSwitch: false, pressSlider: false, pressGlassBtn: false, pressInteractive: true)
+            saveIfRequested(restImg, name: "zk_\(mode)_rest.png")
+            saveIfRequested(swImg, name: "zk_\(mode)_switch_pressed.png")
+            saveIfRequested(slImg, name: "zk_\(mode)_slider_pressed.png")
+            saveIfRequested(gbImg, name: "zk_\(mode)_glassbtn_pressed.png")
+            saveIfRequested(inImg, name: "zk_\(mode)_interactive_pressed.png")
+
+            // A) Slider interior FaceColorMatrix Black = 0.10 check (Dark: bg [26,32,41] -> [49,54,62] ±6/255)
+            // Slider center: x=400pt (800px), track midY=82pt (164px). Sample 4.5pt above track (y=77.5pt -> 155px).
+            let slAbove = slBmp.rgb(800, 155)
+            if !isLight {
+                XCTAssertEqual(Double(slAbove.x), 49.0, accuracy: 8.0, "Dark slider interior must match Black=0.10 (got \(slAbove))")
+                XCTAssertEqual(Double(slAbove.y), 55.0, accuracy: 8.0, "Dark slider interior G must match Black=0.10 (got \(slAbove))")
+            } else {
+                XCTAssertEqual(Double(slAbove.x), 235.0, accuracy: 10.0, "Light slider interior must stay clean light glass (got \(slAbove))")
+            }
+
+            // B) Switch crystal-clear interior Black = 0.0 check (Dark: bg [26,32,41] -> [26,32,41] ±6/255 inside clear halo above track)
+            // Switch origin (240, 70), track y=70..94, liftRect y=66.5..97.5 (px 133..195). Sample inside clear top band above track:
+            // Actually at x=276pt (552px), y=69pt (138px): just inside top meniscus above track.
+            let swTopBg = swBmp.rgb(552, 138)
+            if !isLight {
+                XCTAssertLessThan(Double(swTopBg.x), 42.0, "Dark switch LiftLayer must stay crystal-clear (Black=0, no smoky haze; got \(swTopBg))")
+            }
+
+            // C) `.buttonStyle(.glass)` press polarity: Dark brightens (+20..+42), Light DARKENS (-4..-22 at pointer, -10..-26 far)
+            let gbPtrY = 236 * 2 + 18 // above text
+            let gbPtrX = (145 + 60) * 2
+            let gbFarX = (145 + 12) * 2
+            let gbDeltaPtr = gbBmp.luma(gbPtrX, gbPtrY) - restBmp.luma(gbPtrX, gbPtrY)
+            let gbDeltaFar = gbBmp.luma(gbFarX, gbPtrY) - restBmp.luma(gbFarX, gbPtrY)
+            if !isLight {
+                XCTAssertGreaterThan(gbDeltaPtr, 20.0, "Dark .buttonStyle(.glass) press must brighten at pointer (got \(gbDeltaPtr))")
+                XCTAssertGreaterThan(gbDeltaPtr, gbDeltaFar + 3.0, "Dark .buttonStyle(.glass) press must peak at pointer (ptr=\(gbDeltaPtr), far=\(gbDeltaFar))")
+            } else {
+                XCTAssertLessThan(gbDeltaFar, -10.0, "Light .buttonStyle(.glass) press must darken away from pointer (-0.08 wash; got \(gbDeltaFar))")
+                XCTAssertGreaterThan(gbDeltaPtr, gbDeltaFar + 2.0, "Light .buttonStyle(.glass) pointer glow must lift center relative to far edge (ptr=\(gbDeltaPtr), far=\(gbDeltaFar))")
+            }
+
+            // D) `.glassEffect(.regular.interactive())` press: brightens gently in BOTH Dark (+10..24) & Light (+3..12)
+            let inPtrY = 240 * 2 + 14
+            let inPtrX = Int((280.0 + 51.0) * 2.0)
+            let inDeltaPtr = inBmp.luma(inPtrX, inPtrY) - restBmp.luma(inPtrX, inPtrY)
+            if !isLight {
+                XCTAssertGreaterThan(inDeltaPtr, 10.0, "Dark .regular.interactive() press must glow at pointer (got \(inDeltaPtr))")
+                XCTAssertLessThan(inDeltaPtr, 28.0, "Dark .regular.interactive() press must stay calibrated (got \(inDeltaPtr))")
+            } else {
+                XCTAssertGreaterThan(inDeltaPtr, 3.0, "Light .regular.interactive() press must glow subtly at pointer (got \(inDeltaPtr))")
+                XCTAssertLessThan(inDeltaPtr, 14.0, "Light .regular.interactive() press must stay subtle (got \(inDeltaPtr))")
+            }
+        }
+
+        // 2. Toolbar Tab Bar (`["Library", "Favorites"]`) held & dragged midway in Dark & Light
+        let tbVP = CGSize(width: 420, height: 180)
+        for isLight in [false, true] {
+            let mode = isLight ? "light" : "dark"
+            let barBg = isLight
+                ? SIMD4<Float>(253.0 / 255.0, 253.0 / 255.0, 254.0 / 255.0, 1.0)
+                : SIMD4<Float>(41.0 / 255.0, 42.0 / 255.0, 43.0 / 255.0, 1.0)
+            let bodyBg = isLight
+                ? SIMD4<Float>(0.92, 0.93, 0.95, 1.0)
+                : SIMD4<Float>(0.095, 0.130, 0.165, 1.0)
+
+            let tabBar = LiquidGlassTabBar(tabs: [
+                .init(id: "library", title: "Library"),
+                .init(id: "favorites", title: "Favorites")
+            ], selectedID: "library")
+
+            func renderTab(modeName: String, pressed: Bool, dragMid: Bool) throws -> (CGImage, Bitmap) {
+                ctx.beginFrame(viewportPt: tbVP, scale: 2.0, isLightMode: isLight, time: 0, edrHeadroom: 1.0)
+                ctx.skipDefaultBackdrop = true
+                ctx.addRect(CGRect(x: 0, y: 0, width: tbVP.width, height: 52), fill: barBg, layer: .baseChrome)
+                ctx.addRect(CGRect(x: 0, y: 52, width: tbVP.width, height: tbVP.height - 52), fill: bodyBg, layer: .baseChrome)
+                let track = tabBar.draw(into: ctx, centerXPt: 254, topYPt: 8, hoveredID: nil, focusedID: nil, pressedID: pressed ? "tab.library" : nil, reduceMotion: true)
+                _ = ctx.finishScene()
+
+                if pressed && dragMid {
+                    _ = tabBar.handlePointerDown(at: CGPoint(x: track.minX + 34, y: track.midY), now: 1.0)
+                    tabBar.handlePointerDrag(to: CGPoint(x: track.midX, y: track.midY), now: 1.05)
+                } else {
+                    _ = tabBar.handlePointerUp(cancelled: true)
+                }
+
+                ctx.beginFrame(viewportPt: tbVP, scale: 2.0, isLightMode: isLight, time: 0, edrHeadroom: 1.0)
+                ctx.skipDefaultBackdrop = true
+                ctx.addRect(CGRect(x: 0, y: 0, width: tbVP.width, height: 52), fill: barBg, layer: .baseChrome)
+                ctx.addRect(CGRect(x: 0, y: 52, width: tbVP.width, height: tbVP.height - 52), fill: bodyBg, layer: .baseChrome)
+                _ = tabBar.draw(into: ctx, centerXPt: 254, topYPt: 8, hoveredID: nil, focusedID: nil, pressedID: pressed ? "tab.library" : nil, reduceMotion: true)
+                let scene = ctx.finishScene()
+                let img = try comp.encodeOffscreen(scene: scene).image
+                saveIfRequested(img, name: "zk_\(mode)_\(modeName).png")
+                return (img, try bitmap(from: img))
+            }
+
+            _ = try renderTab(modeName: "tbtab_rest", pressed: false, dragMid: false)
+            _ = try renderTab(modeName: "tbtab_pressed", pressed: true, dragMid: false)
+            let (_, dragBmp) = try renderTab(modeName: "tbtab_dragged", pressed: true, dragMid: true)
+
+            // Verify exact 7-tap `glass_foreground_base` chromatic dispersion appears on the outer meniscus wall
+            // when white/black text crosses the meniscus during mid-drag (`max |R-B| > 8/255`).
+            var maxChromaSpread: Double = 0
+            for y in 16..<88 {
+                for x in 420..<590 {
+                    let c = dragBmp.rgb(x, y)
+                    maxChromaSpread = max(maxChromaSpread, Double(abs(c.x - c.z)))
+                }
+            }
+            XCTAssertGreaterThan(maxChromaSpread, 8.0, "[\(mode)] Dragged TabBar LiftLayer must produce visible 7-tap glassForeground chromatic aberration over crossed text (max |R-B|=\(maxChromaSpread))")
+        }
+    }
+
+    /// Comprehensive interaction regression test covering 1:1 macOS 27.0.1 pointer physics:
+    /// 1. `ControlStateStore.resolveGlassPress` spring swell + `1x -> 4x` expanding post-release glow ripple + `0 Hz` idle settle + Reduce Motion.
+    /// 2. `ButtonAtom(.glass)` auto-press activation via `ctx.pressedElementID` even when `isPressed` is omitted.
+    /// 3. `WindowToolbar` automatic glass button spring + `1x -> 4x` release ripple lifecycle and `0 Hz` idle settle.
+    /// 4. Immediate unselected-tab press-hold glide (with clean Escape/cancel rollback and commit on release) across `LiquidGlassTabBar`, `WindowToolbar`, and `ChoiceGroupBehavior`.
+    /// 5. Platform-accurate `SliderBehavior` & `ToggleBehavior` endpoint clamping (`allowsOverscroll: false` on macOS, rubber-band when `true`).
+    func testInteractiveGlassPressSpringRippleUnselectedTabGlideAndPlatformOverscroll() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal unavailable")
+        }
+        let comp = try Compositor(device: device, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        // 1. ControlStateStore.resolveGlassPress lifecycle + 1x -> 4x GPU ripple verification + 0 Hz idle
+        let store = ControlStateStore()
+        let btnRect = CGRect(x: 60, y: 60, width: 160, height: 34)
+        let leftPtr = CGPoint(x: btnRect.minX + 18, y: btnRect.midY)
+
+        var gp = store.resolveGlassPress(id: "gbtn", isPressed: true, pointerPt: leftPtr, reduceMotion: false)
+        XCTAssertEqual(gp.pointerPt, leftPtr)
+        XCTAssertEqual(gp.rippleProgress, 0.0, accuracy: 0.0001)
+        for _ in 0..<25 {
+            _ = store.step(dt: 1.0 / 60.0)
+            gp = store.resolveGlassPress(id: "gbtn", isPressed: true, pointerPt: leftPtr, reduceMotion: false)
+        }
+        XCTAssertGreaterThan(gp.pressProgress, 0.90, "Glass button press spring must ramp near 1.0 while held")
+
+        // Release: triggers expanding 1x -> 4x ripple using latched pointerPt
+        gp = store.resolveGlassPress(id: "gbtn", isPressed: false, pointerPt: nil, reduceMotion: false)
+        XCTAssertGreaterThan(gp.rippleProgress, 0.0, "Release must trigger post-release 1x -> 4x ripple")
+        XCTAssertEqual(gp.pointerPt, leftPtr, "Release ripple must stay centered on latched release pointer")
+        var ripplePeaked: Float = gp.rippleProgress
+        var activeSteps = 0
+        for _ in 0..<120 {
+            let active = store.step(dt: 1.0 / 60.0)
+            gp = store.resolveGlassPress(id: "gbtn", isPressed: false, pointerPt: nil, reduceMotion: false)
+            ripplePeaked = max(ripplePeaked, gp.rippleProgress)
+            if active { activeSteps += 1 }
+        }
+        XCTAssertGreaterThan(ripplePeaked, 0.50, "Ripple must advance across 0 -> 1")
+        XCTAssertGreaterThan(activeSteps, 10, "Ripple + spring release must animate smoothly across frames")
+        XCTAssertFalse(store.step(dt: 1.0 / 60.0), "ControlStateStore must settle to true 0 Hz idle after glass ripple completes")
+        XCTAssertEqual(gp.pressProgress, 0.0, accuracy: 0.005)
+        XCTAssertEqual(gp.rippleProgress, 0.0, accuracy: 0.0001)
+
+        // Reduce Motion: instant snap, zero ripple
+        let rmPressed = store.resolveGlassPress(id: "gbtn_rm", isPressed: true, pointerPt: leftPtr, reduceMotion: true)
+        XCTAssertEqual(rmPressed.pressProgress, 1.0, accuracy: 0.001)
+        let rmReleased = store.resolveGlassPress(id: "gbtn_rm", isPressed: false, pointerPt: nil, reduceMotion: true)
+        XCTAssertEqual(rmReleased.pressProgress, 0.0, accuracy: 0.001)
+        XCTAssertEqual(rmReleased.rippleProgress, 0.0, accuracy: 0.0001)
+
+        // GPU pixel check: expanding 1x -> 4x ripple lights up the far-right interior pixel when pointer was on the far left,
+        // and settled rest is bit-identical to initial rest.
+        let vp = CGSize(width: 280, height: 160)
+        func renderGlassBtn(pressP: Float, rippleP: Float, useCtxPressedID: Bool = false) throws -> Bitmap {
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+            ctx.skipDefaultBackdrop = true
+            ctx.addRect(CGRect(origin: .zero, size: vp), fill: SIMD4<Float>(0.10, 0.13, 0.17, 1.0), layer: .baseChrome)
+            if useCtxPressedID {
+                ctx.pressedElementID = "gbtn_gpu"
+                ctx.pointerPositionPt = leftPtr
+                ButtonAtom.draw(
+                    into: ctx,
+                    id: "gbtn_gpu",
+                    title: "",
+                    variant: .glass,
+                    rectPt: btnRect,
+                    layer: .glassChrome
+                )
+            } else {
+                ButtonAtom.draw(
+                    into: ctx,
+                    id: "gbtn_gpu",
+                    title: "",
+                    variant: .glass,
+                    rectPt: btnRect,
+                    isPressed: pressP > 0.5,
+                    pressProgress: pressP,
+                    rippleProgress: rippleP,
+                    pointerPt: leftPtr,
+                    layer: .glassChrome
+                )
+            }
+            let scene = ctx.finishScene()
+            return try bitmap(from: try comp.encodeOffscreen(scene: scene).image)
+        }
+
+        let restBmp = try renderGlassBtn(pressP: 0, rippleP: 0)
+        let rippleBmp = try renderGlassBtn(pressP: 0, rippleP: 0.35)
+        let settledBmp = try renderGlassBtn(pressP: 0, rippleP: 0)
+        let autoPressedBmp = try renderGlassBtn(pressP: 0, rippleP: 0, useCtxPressedID: true)
+
+        // Sample 42pt right of leftPtr (outside 1x press radius 25.5pt, inside 2.05x expanded ripple radius 52.3pt at rippleT=0.35).
+        let midRippleX = Int((leftPtr.x + 42) * 2)
+        let midY = Int(btnRect.midY * 2)
+        let nearX = Int(leftPtr.x * 2)
+        XCTAssertGreaterThan(rippleBmp.luma(midRippleX, midY) - restBmp.luma(midRippleX, midY), 1.5, "Post-release 1x -> 4x expanding ripple must brighten interior across the expanded radius")
+        XCTAssertGreaterThan(rippleBmp.luma(nearX, midY) - restBmp.luma(nearX, midY), 3.0, "Post-release ripple must still illuminate around the latched release point while fading")
+        XCTAssertEqual(restBmp.maxAbsDiff(from: settledBmp, rect: (120, 120, 440, 188)), 0, "Settled glass button must be bit-identical to rest")
+
+        // 2. ButtonAtom(.glass) auto-press via ctx.pressedElementID without explicit isPressed arg
+        XCTAssertGreaterThan(autoPressedBmp.luma(nearX, midY) - restBmp.luma(nearX, midY), 18.0, "ButtonAtom(.glass) must automatically show interactive press glow via ctx.pressedElementID")
+
+        // 3. WindowToolbar automatic glass button spring + 1x -> 4x release ripple + 0 Hz settle
+        let tb = WindowToolbar(
+            leadingGroups: [.init(id: "nav", items: [.init(id: "add", symbol: "plus", title: "Add", label: "Add")])],
+            center: .tabs([
+                .init(id: "library", title: "Library"),
+                .init(id: "favorites", title: "Favorites")
+            ]),
+            selectedTabID: "library"
+        )
+        let tbVP = CGSize(width: 680, height: 80)
+        func drawTB(pressedID: String?, reduceMotion: Bool = false) {
+            ctx.beginFrame(viewportPt: tbVP, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+            ctx.skipDefaultBackdrop = true
+            tb.draw(into: ctx, viewportPt: tbVP, hoveredID: nil, focusedID: nil, pressedID: pressedID, reduceMotion: reduceMotion)
+            _ = ctx.finishScene()
+        }
+        drawTB(pressedID: nil)
+        drawTB(pressedID: "add")
+        for _ in 0..<20 {
+            _ = tb.step(dt: 1.0 / 60.0)
+            drawTB(pressedID: "add")
+        }
+        drawTB(pressedID: nil) // triggers post-release ripple
+        XCTAssertTrue(tb.step(dt: 1.0 / 60.0), "WindowToolbar must keep animating through glass button 1x -> 4x release ripple")
+        for _ in 0..<90 {
+            _ = tb.step(dt: 1.0 / 60.0)
+            drawTB(pressedID: nil)
+        }
+        XCTAssertFalse(tb.step(dt: 1.0 / 60.0), "WindowToolbar must settle to 0 Hz idle after glass button ripple completes")
+
+        // 4a. WindowToolbar immediate unselected-tab press-hold glide + Escape cancel rollback + commit
+        drawTB(pressedID: nil, reduceMotion: true)
+        let favCenterTB = CGPoint(x: tb.lastLayout.centerRectPt.maxX - 30, y: tb.lastLayout.centerRectPt.midY)
+        XCTAssertTrue(tb.handlePointerDown(at: favCenterTB, now: 1.0))
+        XCTAssertEqual(tb.selectedTabID, "library", "Pressing unselected tab must NOT mutate selectedTabID before release")
+        XCTAssertTrue(tb.isScrubbingCenterTabs)
+        XCTAssertTrue(tb.handleKeyDown(KeyEvent(keyCode: 53, characters: "", modifiers: [])))
+        XCTAssertFalse(tb.isScrubbingCenterTabs)
+        XCTAssertEqual(tb.selectedTabID, "library", "Escape must roll back unselected tab press cleanly")
+        XCTAssertTrue(tb.handlePointerDown(at: favCenterTB, now: 2.0))
+        XCTAssertTrue(tb.handlePointerUp(at: favCenterTB))
+        XCTAssertEqual(tb.selectedTabID, "favorites", "Releasing inside pressed unselected tab must commit selection")
+
+        // 4b. LiquidGlassTabBar immediate unselected-tab press-hold lens glide (GPU-verified!)
+        let tabBar = LiquidGlassTabBar(tabs: [
+            .init(id: "library", title: "Library"),
+            .init(id: "favorites", title: "Favorites")
+        ], selectedID: "library")
+        let barVP = CGSize(width: 420, height: 100)
+        func renderBar(pressedID: String? = nil) throws -> (CGRect, Bitmap) {
+            ctx.beginFrame(viewportPt: barVP, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+            ctx.skipDefaultBackdrop = true
+            ctx.addRect(CGRect(origin: .zero, size: barVP), fill: SIMD4<Float>(0.16, 0.165, 0.17, 1.0), layer: .baseChrome)
+            let track = tabBar.draw(into: ctx, centerXPt: 210, topYPt: 20, hoveredID: nil, focusedID: nil, pressedID: pressedID, reduceMotion: true)
+            let scene = ctx.finishScene()
+            return (track, try bitmap(from: try comp.encodeOffscreen(scene: scene).image))
+        }
+        let (trackRect, restBarBmp) = try renderBar()
+        let favPt = CGPoint(x: trackRect.maxX - 30, y: trackRect.midY)
+        XCTAssertTrue(tabBar.handlePointerDown(at: favPt, now: 1.0))
+        XCTAssertEqual(tabBar.selectedID, "library", "Unselected tab press must not mutate selectedID until release")
+        let (_, holdUnselectedBmp) = try renderBar()
+        // The lifted clear glass lens overflows the outer bar above the Favorites tab (y = trackRect.minY - 1pt -> px 38)
+        let favX0 = Int((trackRect.midX + 6) * 2)
+        let favX1 = Int((trackRect.maxX - 4) * 2)
+        let topOverflowDiff = restBarBmp.maxAbsDiff(from: holdUnselectedBmp, rect: (favX0, 34, favX1, 44))
+        XCTAssertGreaterThan(topOverflowDiff, 15, "Pressing unselected Favorites tab must immediately glide lifted lens over Favorites (overflow diff=\(topOverflowDiff))")
+        _ = tabBar.handlePointerUp(cancelled: true)
+        XCTAssertEqual(tabBar.selectedID, "library", "Cancelled press on unselected tab must roll back to Library")
+        XCTAssertTrue(tabBar.handlePointerDown(at: favPt, now: 2.0))
+        XCTAssertTrue(tabBar.handlePointerUp(at: favPt))
+        XCTAssertEqual(tabBar.selectedID, "favorites", "Releasing on pressed unselected tab must commit Favorites")
+
+        // 4c. ChoiceGroupBehavior immediate visualSelectedIndex on unselected press-hold + cancel rollback
+        var choice = ChoiceGroupBehavior(groupID: "seg", items: [.init(id: "a", label: "A"), .init(id: "b", label: "B")], selectedID: "a")
+        let choiceTrack = CGRect(x: 20, y: 20, width: 200, height: 32)
+        let segRects = [
+            CGRect(x: 22.5, y: 22.5, width: 97.5, height: 27),
+            CGRect(x: 120.0, y: 22.5, width: 97.5, height: 27)
+        ]
+        XCTAssertTrue(choice.handlePointerDown(at: CGPoint(x: 170, y: 36), segmentRects: segRects, trackRect: choiceTrack, now: 1.0))
+        XCTAssertEqual(choice.selectedID, "a")
+        XCTAssertEqual(choice.pressedItemID, "b")
+        XCTAssertEqual(choice.visualSelectedIndex, 1, "ChoiceGroupBehavior.visualSelectedIndex must immediately target pressed unselected segment")
+        _ = choice.handlePointerUp(cancelled: true)
+        XCTAssertNil(choice.pressedItemID)
+        XCTAssertEqual(choice.visualSelectedIndex, 0)
+
+        // 5. Platform-accurate SliderBehavior & ToggleBehavior allowsOverscroll
+        var slider = SliderBehavior(id: "sl", value: 0.5, range: 0...1)
+        var toggle = ToggleBehavior(id: "tg", isOn: false)
+        #if os(macOS)
+        XCTAssertFalse(slider.allowsOverscroll, "macOS SliderBehavior must clamp strictly at endpoints by default (matching NSSlider)")
+        XCTAssertFalse(toggle.allowsOverscroll, "macOS ToggleBehavior must clamp strictly at endpoints by default (matching NSSwitch)")
+        #endif
+        let slTrack = CGRect(x: 20, y: 20, width: 200, height: 24)
+        XCTAssertTrue(slider.handlePointerDown(at: CGPoint(x: 120, y: 32), trackRect: slTrack))
+        slider.handlePointerDrag(to: CGPoint(x: 420, y: 32), trackRect: slTrack)
+        XCTAssertEqual(slider.overscrollPt, 0, accuracy: 0.0001, "With allowsOverscroll == false, slider overscrollPt must stay 0")
+        slider.handlePointerUp()
+
+        slider.allowsOverscroll = true
+        XCTAssertTrue(slider.handlePointerDown(at: CGPoint(x: 120, y: 32), trackRect: slTrack))
+        slider.handlePointerDrag(to: CGPoint(x: 420, y: 32), trackRect: slTrack)
+        XCTAssertGreaterThan(slider.overscrollPt, 3.0, "With allowsOverscroll == true, slider must rubber-band past max endpoint")
+        slider.handlePointerUp()
+
+        let tgRect = CGRect(x: 20, y: 20, width: 50, height: 24)
+        XCTAssertTrue(toggle.handlePointerDown(at: CGPoint(x: 32, y: 32), hitRect: tgRect))
+        toggle.handlePointerDrag(to: CGPoint(x: 220, y: 32), travelPt: 22)
+        XCTAssertEqual(toggle.overscrollPt, 0, accuracy: 0.0001, "With allowsOverscroll == false, toggle overscrollPt must stay 0")
+        toggle.handlePointerUp()
+
+        toggle.allowsOverscroll = true
+        XCTAssertTrue(toggle.handlePointerDown(at: CGPoint(x: 32, y: 32), hitRect: tgRect))
+        toggle.handlePointerDrag(to: CGPoint(x: 220, y: 32), travelPt: 22)
+        XCTAssertGreaterThan(toggle.overscrollPt, 3.0, "With allowsOverscroll == true, toggle must rubber-band past max endpoint")
+        toggle.handlePointerUp()
+
+        // 6. GlassEffectContainer: drawMorph (endpoints + mid-morph metaball) & drawCluster (glass + flat fallback)
+        for reduceTrans in [false, true] {
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+            ctx.skipDefaultBackdrop = true
+            ctx.addRect(CGRect(origin: .zero, size: vp), fill: SIMD4<Float>(0.12, 0.14, 0.18, 1.0), layer: .baseChrome)
+            ctx.withAccessibilityOverrides(increaseContrast: false, reduceTransparency: reduceTrans) {
+                let a = GlassEffectContainer.Capsule(rectPt: CGRect(x: 20, y: 20, width: 72, height: 32), radiusPt: 16)
+                let b = GlassEffectContainer.Capsule(rectPt: CGRect(x: 100, y: 20, width: 72, height: 32), radiusPt: 16)
+                GlassEffectContainer.drawMorph(into: ctx, from: a, to: b, progress: 0.5, smoothKPt: 18)
+                GlassEffectContainer.drawCluster(into: ctx, capsules: [
+                    .init(rectPt: CGRect(x: 20, y: 76, width: 64, height: 32), radiusPt: 16),
+                    .init(rectPt: CGRect(x: 88, y: 76, width: 64, height: 32), radiusPt: 16)
+                ], smoothKPt: 14)
+            }
+            let containerScene = ctx.finishScene()
+            _ = try comp.encodeOffscreen(scene: containerScene)
+        }
+
+        // 7. ShowcaseController pointer-driven tab click must route through switchTab() (updating behindWindowMode!)
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        let canvas = try ZeroKitCanvasView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800))
+        ctrl.canvasView = canvas
+        ctrl.glassLabMode = .desktop
+        ctrl.switchTab(.liquidGlassMedia)
+        XCTAssertNotEqual(canvas.behindWindowMode, .opaque, "Precondition: Glass -> Desktop Glass must enable non-opaque behindWindowMode")
+
+        // Draw a frame so top tab bar geometry is populated
+        let scVP = CGSize(width: 1280, height: 800)
+        ctx.beginFrame(viewportPt: scVP, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+        ctrl.buildScene(ctx: ctx, viewportPt: scVP, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let scScene = ctx.finishScene()
+        let gridHit = try XCTUnwrap(scScene.hitRegions.first(where: { $0.id == ShowcaseTab.collectionGrid.shortID }))
+        let gridPt = CGPoint(x: gridHit.rectPt.midX, y: gridHit.rectPt.midY)
+        XCTAssertTrue(ctrl.handlePointerDown(pointPt: gridPt, clickCount: 1, modifiers: []), "Modern top tab press must be claimed")
+        ctrl.handlePointerUp(pointPt: gridPt)
+        XCTAssertEqual(ctrl.activeTab, .collectionGrid, "Pointer click on Grid tab must switch activeTab")
+        XCTAssertEqual(canvas.behindWindowMode, .opaque, "Pointer click off Desktop Glass must call switchTab() and reset behindWindowMode to .opaque")
+
+        // 8. Public API source-compatibility checks (unapplied initializer & method references matching HEAD)
+        let _: (String, Bool, Bool) -> ToggleBehavior = ToggleBehavior.init(id:isOn:isDisabled:)
+        let _: (String, CheckState, Bool) -> ToggleBehavior = ToggleBehavior.init(id:state:isDisabled:)
+        let _: (String, Float, ClosedRange<Float>, Float, Float?, CGFloat, Bool) -> SliderBehavior =
+            SliderBehavior.init(id:value:range:step:largeStep:knobWidthPt:isDisabled:)
+
+        // 9. NaN / Inf / extreme offscreen lens & scroll-pocket geometry must never trap
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(origin: .zero, size: vp), fill: SIMD4<Float>(0.1, 0.12, 0.16, 1.0), layer: .baseChrome)
+        ctx.addLiftLens(CGRect(x: 1e20, y: 1e20, width: 40, height: 30), radiusPt: 15, style: .controlKnob, lift: 1.0, layer: .glassChrome)
+        ctx.addLiftLens(CGRect(x: CGFloat.nan, y: CGFloat.infinity, width: 40, height: 30), radiusPt: 15, style: .controlKnob, lift: 1.0, layer: .glassChrome)
+        ctx.setScrollEdgePocket(edge: .top, barHeightPt: .infinity, pocketExtentPt: .infinity, leadingInsetPt: -.infinity, trailingInsetPt: .nan, intensity: 1.0)
+        let extremeScene = ctx.finishScene()
+        XCTAssertTrue(extremeScene.liftLenses.isEmpty, "Offscreen / non-finite lift lenses must not register ROI passes")
+        _ = try comp.encodeOffscreen(scene: extremeScene)
+
+        // 10. Mixed scroll-pocket placements (.beforeGlassChrome top + .afterGlassChrome bottom) with active Layer 3 lifted lens:
+        // - Top `.beforeGlassChrome` pocket must NOT blur crisp red Layer 3 chrome in the top band.
+        // - Bottom `.afterGlassChrome` pocket MUST blur crisp green Layer 3 stripes in the bottom band even with an active Layer 3 lens!
+        let mixVP = CGSize(width: 300, height: 240)
+        ctx.beginFrame(viewportPt: mixVP, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(origin: .zero, size: mixVP), fill: SIMD4<Float>(0.08, 0.09, 0.11, 1.0), layer: .baseChrome)
+        ctx.setScrollEdgePocket(edge: .top, barHeightPt: 36, pocketExtentPt: 52, intensity: 1.0, placement: .beforeGlassChrome)
+        ctx.setScrollEdgePocket(edge: .bottom, barHeightPt: 40, pocketExtentPt: 56, intensity: 1.0, placement: .afterGlassChrome)
+        // Top Layer 3 crisp high-contrast stripes (should remain SHARP above `.beforeGlassChrome` pocket!)
+        for y in stride(from: 4, to: 32, by: 8) {
+            ctx.addRect(CGRect(x: 20, y: CGFloat(y), width: 120, height: 4), fill: SIMD4<Float>(0.95, 0.15, 0.15, 1.0), layer: .glassChrome)
+        }
+        // Bottom Layer 3 crisp high-contrast stripes (should be BLURRED by `.afterGlassChrome` pocket!)
+        for y in stride(from: 196, to: 232, by: 8) {
+            ctx.addRect(CGRect(x: 20, y: CGFloat(y), width: 120, height: 4), fill: SIMD4<Float>(0.15, 0.95, 0.25, 1.0), layer: .glassChrome)
+        }
+        // Simultaneous active Layer 3 lifted lens off to the right
+        ctx.addLiftLens(CGRect(x: 210, y: 100, width: 50, height: 30), radiusPt: 15, style: .controlKnob, lift: 1.0, layer: .glassChrome)
+        let mixScene = ctx.finishScene()
+        let mixBmp = try bitmap(from: try comp.encodeOffscreen(scene: mixScene).image)
+        // Sample top red stripe peak vs gap (y=6pt -> 12px vs y=10pt -> 20px, x=80pt -> 160px)
+        let topStripeContrast = abs(Double(mixBmp.rgb(160, 12).x) - Double(mixBmp.rgb(160, 20).x))
+        // Sample bottom green stripe peak vs gap (y=214pt -> 428px vs y=218pt -> 436px, x=80pt -> 160px)
+        let bottomStripeContrast = abs(Double(mixBmp.rgb(160, 428).y) - Double(mixBmp.rgb(160, 436).y))
+        XCTAssertGreaterThan(topStripeContrast, 160.0, "Top .beforeGlassChrome pocket must NOT blur Layer 3 chrome (contrast=\(topStripeContrast))")
+        XCTAssertLessThan(bottomStripeContrast, topStripeContrast * 0.55, "Bottom .afterGlassChrome pocket MUST blur Layer 3 stripes even with active Layer 3 lifted lens (bottom=\(bottomStripeContrast), top=\(topStripeContrast))")
+
+        // 11. Atomic `withOrderedGroup` painter order with deferred lifted lens:
+        // Group A draws a lifted lens on `.glassChrome`; Group B draws an opaque bright blue covering card strictly on top.
+        // Group B's opaque card MUST completely cover Group A's lifted lens (zero lens bleed-through!).
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(origin: .zero, size: vp), fill: SIMD4<Float>(0.1, 0.1, 0.1, 1.0), layer: .baseChrome)
+        ctx.withOrderedGroup(layer: .glassChrome) {
+            ctx.addRect(CGRect(x: 40, y: 40, width: 120, height: 32), radiusPt: 16, fill: SIMD4<Float>(0.95, 0.2, 0.1, 1.0), layer: .glassChrome)
+            ctx.addLiftLens(CGRect(x: 60, y: 36, width: 60, height: 40), radiusPt: 20, style: .controlKnob, lift: 1.0, layer: .glassChrome)
+        }
+        ctx.withOrderedGroup(layer: .glassChrome) {
+            ctx.addRect(CGRect(x: 20, y: 20, width: 160, height: 80), fill: SIMD4<Float>(0.0, 0.45, 0.90, 1.0), layer: .glassChrome)
+        }
+        let ordScene = ctx.finishScene()
+        let ordBmp = try bitmap(from: try comp.encodeOffscreen(scene: ordScene).image)
+        // Center of Group A's lens is (90pt, 56pt) -> (180px, 112px); must be solid Group B blue (R < 10, B > 215)!
+        let covPx = ordBmp.rgb(180, 112)
+        XCTAssertLessThan(covPx.x, 10, "Later ordered group opaque card must cover earlier group's lifted lens (got \(covPx))")
+        XCTAssertGreaterThan(covPx.z, 215, "Later ordered group opaque card blue channel must remain intact over earlier lens (got \(covPx))")
+
+        // 12. Canonical SliderAtom & ToggleAtom forward overscrollPt visually when allowsOverscroll == true
+        var osSlider = SliderBehavior(id: "os_sl", value: 1.0, range: 0...1)
+        osSlider.allowsOverscroll = true
+        let slAtomRect = CGRect(x: 20, y: 20, width: 200, height: 40)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(origin: .zero, size: vp), fill: SIMD4<Float>(0.12, 0.14, 0.18, 1.0), layer: .baseChrome)
+        let atomTrack = SliderAtom.draw(into: ctx, behavior: osSlider, label: "Vol", rectPt: slAtomRect, layer: .glassChrome)
+        let baseSliderBmp = try bitmap(from: try comp.encodeOffscreen(scene: ctx.finishScene()).image)
+
+        XCTAssertTrue(osSlider.handlePointerDown(at: CGPoint(x: atomTrack.maxX - 4, y: atomTrack.midY), trackRect: atomTrack))
+        osSlider.handlePointerDrag(to: CGPoint(x: atomTrack.maxX + 120, y: atomTrack.midY), trackRect: atomTrack)
+        XCTAssertGreaterThan(osSlider.overscrollPt, 3.0)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(origin: .zero, size: vp), fill: SIMD4<Float>(0.12, 0.14, 0.18, 1.0), layer: .baseChrome)
+        _ = SliderAtom.draw(into: ctx, behavior: osSlider, label: "Vol", rectPt: slAtomRect, layer: .glassChrome)
+        let overscrolledSliderBmp = try bitmap(from: try comp.encodeOffscreen(scene: ctx.finishScene()).image)
+        // Lifted overscrolled lens extends past the right end of atomTrack
+        let rightDiff = baseSliderBmp.maxAbsDiff(from: overscrolledSliderBmp, rect: (Int((atomTrack.maxX - 2) * 2), Int((atomTrack.minY - 8) * 2), Int((atomTrack.maxX + 12) * 2), Int((atomTrack.maxY + 8) * 2)))
+        XCTAssertGreaterThan(rightDiff, 20, "SliderAtom must visually render overscrollPt displacement past max track end (diff=\(rightDiff))")
+
+        // 13. Offset sub-canvas (`withSubCanvas(offsetPt:viewportOverridePt:)`) lifted lens ROI must clamp to root viewport
+        let subRootVP = CGSize(width: 1000, height: 400)
+        ctx.beginFrame(viewportPt: subRootVP, scale: 2.0, isLightMode: false, time: 0, edrHeadroom: 1.0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(origin: .zero, size: subRootVP), fill: SIMD4<Float>(0.1, 0.12, 0.16, 1.0), layer: .baseChrome)
+        ctx.withSubCanvas(offsetPt: CGPoint(x: 240, y: 0), viewportOverridePt: CGSize(width: 760, height: 400)) {
+            // Local x=660 -> global x=900 (> sub-viewport width 760, well inside root width 1000)
+            ctx.addLiftLens(CGRect(x: 660, y: 120, width: 50, height: 30), radiusPt: 15, style: .controlKnob, lift: 1.0, layer: .glassChrome)
+        }
+        let subScene = ctx.finishScene()
+        XCTAssertEqual(subScene.liftLenses.count, 1, "Lifted lens near trailing edge of an offset sub-canvas must retain its Pass 1.75 ROI capture")
+        if let roi = subScene.liftLenses.first?.roiRectPx {
+            XCTAssertGreaterThan(roi.x, 760.0 * 2.0, "Sub-canvas ROI must be in global root pixel coordinates past sub-viewport width")
+            XCTAssertGreaterThan(roi.z, 90.0, "Sub-canvas ROI width must not be truncated by sub-viewport width")
+        }
+        _ = try comp.encodeOffscreen(scene: subScene)
+    }
 }

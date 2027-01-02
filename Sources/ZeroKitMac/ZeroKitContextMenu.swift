@@ -514,16 +514,18 @@ public final class ZeroKitContextMenuOverlay {
         let radiusPt: Float = 13.0
 
         // 1. Soft macOS 26 ambient drop shadow behind the floating glass menu
-        ctx.addSoftShadow(
-            rect,
-            radiusPt: radiusPt,
-            sigmaPt: 26,
-            offsetYPt: 7,
-            color: SIMD4<Float>(0, 0, 0, isLight ? 0.16 : 0.40),
-            opacity: alpha,
-            occluderOpaque: true,
-            layer: .shellMenuOverlay
-        )
+        if !ctx.reduceTransparency {
+            ctx.addSoftShadow(
+                rect,
+                radiusPt: radiusPt,
+                sigmaPt: 26,
+                offsetYPt: 7,
+                color: SIMD4<Float>(0, 0, 0, isLight ? 0.16 : 0.40),
+                opacity: alpha,
+                occluderOpaque: true,
+                layer: .shellMenuOverlay
+            )
+        }
 
         // 2. True optical Apple Liquid Glass panel (triggers scissored Pass-1 blur ONLY over `rect`!)
         // When `behindWindowMode == .transparentOverlay` (`sceneTex.a == 0` over AppKit video/CALayerHost),
@@ -639,6 +641,17 @@ public final class ZeroKitContextMenuOverlay {
                 subColor = secondaryText
             }
 
+            let useGlassVib = !transparentOverlayBackdrop && !ctx.reduceTransparency && !isHovered && !isSubmenuParent && row.isEnabled && !row.isDestructive
+            let useSubGlassVib = !transparentOverlayBackdrop && !ctx.reduceTransparency && !isHovered && !isSubmenuParent && row.isEnabled
+            let fgDrawColor: SIMD4<Float> = useGlassVib
+                ? (isLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.95, 0.95, 0.95, 1.0))
+                : fgColor
+            let fgVib: GlyphVibrancy = useGlassVib ? (isLight ? .plusDarker : .plusLighter) : .none
+            let subDrawColor: SIMD4<Float> = useSubGlassVib
+                ? (isLight ? SIMD4<Float>(0.40, 0.40, 0.40, 1.0) : SIMD4<Float>(0.30, 0.30, 0.30, 1.0))
+                : subColor
+            let subVib: GlyphVibrancy = useSubGlassVib ? (isLight ? .plusDarker : .plusLighter) : .none
+
             let padX: CGFloat = 10
             let leadOffset: CGFloat = panel.hasLeadingColumn ? Self.leadingIconColumnPt : 0
             let iconCenterX = isRTL ? (rowRect.maxX - padX - 7) : (rowRect.minX + padX + 7)
@@ -651,10 +664,11 @@ public final class ZeroKitContextMenuOverlay {
                     centerYPt: Float(iconCenterY),
                     pointSize: sym == "checkmark" ? 11.0 : 12.5,
                     role: sym == "checkmark" ? .bold : .medium,
-                    color: fgColor,
+                    color: fgDrawColor,
                     opacity: alpha,
                     clipPt: rect,
-                    layer: .shellMenuOverlay
+                    layer: .shellMenuOverlay,
+                    vibrancy: fgVib
                 )
             }
 
@@ -668,10 +682,11 @@ public final class ZeroKitContextMenuOverlay {
                     centerYPt: Float(rowRect.midY),
                     pointSize: 10.0,
                     role: .semibold,
-                    color: isHovered ? whiteText : secondaryText,
+                    color: isHovered ? whiteText : subDrawColor,
                     opacity: alpha,
                     clipPt: rect,
-                    layer: .shellMenuOverlay
+                    layer: .shellMenuOverlay,
+                    vibrancy: isHovered ? .none : subVib
                 )
                 trailingReserve += 16
             } else if let shortcut = row.shortcutText {
@@ -683,10 +698,11 @@ public final class ZeroKitContextMenuOverlay {
                     yPt: Float(rowRect.minY + (rowRect.height - 15) * 0.5),
                     role: .regular,
                     sizePt: shortcutSizePt,
-                    color: isHovered ? whiteSub : secondaryText,
+                    color: isHovered ? whiteSub : subDrawColor,
                     opacity: alpha,
                     clipPt: rect,
-                    layer: .shellMenuOverlay
+                    layer: .shellMenuOverlay,
+                    vibrancy: isHovered ? .none : subVib
                 )
                 trailingReserve += sw + 12
             }
@@ -707,10 +723,11 @@ public final class ZeroKitContextMenuOverlay {
                 yPt: Float(titleY),
                 role: .regular,
                 sizePt: titleSizePt,
-                color: fgColor,
+                color: fgDrawColor,
                 opacity: alpha,
                 clipPt: rect,
-                layer: .shellMenuOverlay
+                layer: .shellMenuOverlay,
+                vibrancy: fgVib
             )
 
             if let subtitle = row.subtitle {
@@ -725,10 +742,11 @@ public final class ZeroKitContextMenuOverlay {
                     yPt: Float(rowRect.minY + 21.0),
                     role: .regular,
                     sizePt: subtitleSizePt,
-                    color: subColor,
+                    color: subDrawColor,
                     opacity: alpha,
                     clipPt: rect,
-                    layer: .shellMenuOverlay
+                    layer: .shellMenuOverlay,
+                    vibrancy: subVib
                 )
             }
 

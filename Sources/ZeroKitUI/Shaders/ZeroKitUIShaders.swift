@@ -28,6 +28,7 @@ struct ZKUIQuadOut {
     float2 uvScale;
     float2 invRes;
     float2 pixelPos;
+    float2 targetOriginPx [[flat]];
     float2 localClipPos;
     float4 rect;
     float4 clipRect;
@@ -92,8 +93,7 @@ vertex ZKUIQuadOut mediaCardVertex(
                                           rd.x * inst.xform.z + rd.y * inst.xform.w);
     }
 
-    float2 ndc = (pixelPos / resolution) * 2.0 - 1.0;
-    ndc.y = -ndc.y;
+    float2 ndc = zkScreenPxToTargetNDC(pixelPos, resolution, frame);
 
     ZKUIQuadOut out;
     out.position = float4(ndc * clipW, 0.0, clipW);
@@ -106,6 +106,7 @@ vertex ZKUIQuadOut mediaCardVertex(
     out.uvScale = frame.uvScale;
     out.invRes = frame.uvScale / resolution;
     out.pixelPos = pixelPos;
+    out.targetOriginPx = (frame.targetRectPx.z > 0.5 && frame.targetRectPx.w > 0.5) ? frame.targetRectPx.xy : float2(0.0);
     out.localClipPos = localClipPos;
     out.rect = inst.rect;
     out.clipRect = inst.clipRect;
@@ -127,7 +128,7 @@ fragment float4 mediaCardFragment(
     texture2d<float> videoYTex [[texture(8)]],
     texture2d<float> videoCbCrTex [[texture(9)]]
 ) {
-    if (isClippedDual(in.position.xy, in.localClipPos, in.clipRect)) {
+    if (isClippedDual(in.position.xy + in.targetOriginPx, in.localClipPos, in.clipRect)) {
         discard_fragment();
     }
 
@@ -306,8 +307,7 @@ vertex ZKUIQuadOut zkUIEffectQuadVertex(
                                           rd.x * inst.xform.z + rd.y * inst.xform.w);
     }
 
-    float2 ndc = (pixelPos / resolution) * 2.0 - 1.0;
-    ndc.y = -ndc.y;
+    float2 ndc = zkScreenPxToTargetNDC(pixelPos, resolution, frame);
 
     ZKUIQuadOut out;
     out.position = float4(ndc, 0.0, 1.0);
@@ -320,6 +320,7 @@ vertex ZKUIQuadOut zkUIEffectQuadVertex(
     out.uvScale = frame.uvScale;
     out.invRes = frame.uvScale / resolution;
     out.pixelPos = pixelPos;
+    out.targetOriginPx = (frame.targetRectPx.z > 0.5 && frame.targetRectPx.w > 0.5) ? frame.targetRectPx.xy : float2(0.0);
     out.localClipPos = localClipPos;
     out.rect = inst.rect;
     out.clipRect = inst.clipRect;
@@ -340,7 +341,7 @@ vertex ZKUIQuadOut zkUIEffectQuadVertex(
 // ============================================================================
 
 fragment float4 bezierRibbonFragment(ZKUIQuadOut in [[stage_in]]) {
-    if (isClippedDual(in.position.xy, in.localClipPos, in.clipRect)) {
+    if (isClippedDual(in.position.xy + in.targetOriginPx, in.localClipPos, in.clipRect)) {
         discard_fragment();
     }
     float opacity = in.params0.w;
@@ -404,7 +405,7 @@ fragment float4 liquidFieldFragment(
     texture2d<float> sceneTex [[texture(11)]],
     constant ZKUILiquidFieldUniforms& liquidField [[buffer(0)]]
 ) {
-    if (isClippedDual(in.position.xy, in.localClipPos, in.clipRect)) {
+    if (isClippedDual(in.position.xy + in.targetOriginPx, in.localClipPos, in.clipRect)) {
         discard_fragment();
     }
 
@@ -610,7 +611,7 @@ fragment float4 uiAuroraFragment(
     ZKUIQuadOut in [[stage_in]],
     constant ZKUIAuroraUniforms& u [[buffer(0)]]
 ) {
-    if (isClippedDual(in.position.xy, in.localClipPos, in.clipRect)) {
+    if (isClippedDual(in.position.xy + in.targetOriginPx, in.localClipPos, in.clipRect)) {
         discard_fragment();
     }
     float2 px = in.localTopLeft;

@@ -188,7 +188,7 @@ public enum ZeroKitLinter {
                 "reflectionFade", "invert1Bit", "addCrystalSphere3D", "addSkySmoke",
                 "menuBarProgressiveScrim", "OHLCVSample", "Calendar36kLab",
                 "MobileMarkdown100MBLab", "StreamingTranscriptLab", "ProcessTelemetry",
-                // Clean-Engine v3.0 purity locks (must stay in ZeroKitUI / ZeroKitAutomation / ZeroKitShowcase)
+                // Clean-Engine v2.2 purity locks (must stay in ZeroKitUI / ZeroKitAutomation / ZeroKitShowcase)
                 "RenderStyleTransform", "StagePerspective3D", "addCard", "addBezierRibbon",
                 "addLiquidField", "addAuroraBackdrop", "AuroraBackgroundState",
                 "addProgressRing", "addSparkline", "addActivitySpinner",

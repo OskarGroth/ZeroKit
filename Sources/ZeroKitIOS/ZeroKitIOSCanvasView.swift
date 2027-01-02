@@ -1008,6 +1008,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         )
         renderContext.activeModalMinZOrder = controller?.modalMinZOrder
         renderContext.pressedElementID = pressedHitID
+        renderContext.pointerPositionPt = activeTouchPt
         controller?.buildScene(
             ctx: renderContext,
             viewportPt: bounds.size,

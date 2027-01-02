@@ -47,6 +47,7 @@ extension ZeroKitCanvasView {
             adaptiveGlassIsLight: lumaState.isLight,
             systemAccentColor: sysAccent,
             pressedElementID: pressedElementID,
+            pointerPositionPt: pointerPt,
             edrHeadroom: includeEDRHeadroom ? resolvedDisplayEDRHeadroom() : 1.0
         )
         ctx.activeModalMinZOrder = activeModalMinZOrder

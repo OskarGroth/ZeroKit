@@ -90,7 +90,7 @@ public final class BehaviorsSkinProofBlueprint {
     private static func thumbSize(for skin: Skin, glassLift: Float) -> CGSize {
         if skin == .glass {
             let l = CGFloat(max(0, min(1, glassLift)))
-            return CGSize(width: skin.knobWidthPt + 6.0 * l, height: skin.thumbHeightPt + 5.0 * l)
+            return CGSize(width: skin.knobWidthPt + 5.0 * l, height: skin.thumbHeightPt + 4.0 * l)
         }
         return CGSize(width: skin.knobWidthPt, height: skin.thumbHeightPt)
     }

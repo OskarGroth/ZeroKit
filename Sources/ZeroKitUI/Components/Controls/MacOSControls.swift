@@ -498,16 +498,6 @@ public enum MacPushButtonStyle: Sendable {
     case destructiveProminent
 }
 
-private enum SuppressGlassLiftLensKey {}
-
-public extension RenderContext {
-    /// When `true`, suppresses macOS 26/27 Liquid Glass `LiftLayer` press-inflation bubbles on controls.
-    var suppressesGlassLiftLens: Bool {
-        get { (frameStorage[ObjectIdentifier(SuppressGlassLiftLensKey.self)] as? Bool) ?? false }
-        set { frameStorage[ObjectIdentifier(SuppressGlassLiftLensKey.self)] = newValue }
-    }
-}
-
 public extension RenderContext {
 
     /// Emits a native macOS 8-spoke indeterminate `NSProgressIndicator` spinner (mode 6 GPU SDF).
@@ -647,6 +637,8 @@ public extension RenderContext {
         label: String? = nil,
         progress: Float, // 0 = off .. 1 = on
         liftProgress: Float = 0, // 0 = opaque thumb .. 1 = lifted 50x31 Liquid Glass lens
+        overscrollPt: CGFloat = 0,
+        stretch: SIMD2<Float> = SIMD2<Float>(1, 1),
         isOn: Bool,
         isPressed: Bool = false,
         isFocused: Bool = false,
@@ -674,7 +666,7 @@ public extension RenderContext {
 
         let trackRect = CGRect(x: x, y: origin.y, width: switchW, height: switchH)
         let p = max(0, min(1, progress))
-        let lift = (isEnabled && !suppressesGlassLiftLens) ? max(0, min(1, liftProgress)) : 0
+        let lift = (isEnabled && !suppressesGlassLiftLens && !reduceTransparency) ? max(0, min(1, liftProgress)) : 0
 
         if isFocused && isEnabled && isWindowActive {
             addRect(trackRect.insetBy(dx: -3.0, dy: -3.0), radiusPt: 15.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
@@ -720,20 +712,27 @@ public extension RenderContext {
         let liftX = liftMinX + (liftMaxX - liftMinX) * CGFloat(p)
         let liftRect = CGRect(x: liftX, y: trackRect.minY - 3.5, width: liftW, height: liftH)
 
-        // Interpolate capsule frame smoothly between rest and lifted states
+        // Interpolate capsule frame smoothly between rest and lifted states + rubber-band overscroll & velocity stretch
         let l = CGFloat(lift)
-        let curRect = CGRect(
-            x: restRect.minX + (liftRect.minX - restRect.minX) * l,
+        var curRect = CGRect(
+            x: restRect.minX + (liftRect.minX - restRect.minX) * l + overscrollPt * l,
             y: restRect.minY + (liftRect.minY - restRect.minY) * l,
             width: restRect.width + (liftRect.width - restRect.width) * l,
             height: restRect.height + (liftRect.height - restRect.height) * l
         )
+        let effStretch = (lift > 0.01 && !reduceMotion) ? stretch : SIMD2<Float>(1, 1)
+        if abs(effStretch.x - 1.0) > 0.001 || abs(effStretch.y - 1.0) > 0.001 {
+            let nw = curRect.width * CGFloat(effStretch.x)
+            let nh = curRect.height * CGFloat(effStretch.y)
+            curRect = CGRect(x: curRect.midX - nw * 0.5, y: curRect.midY - nh * 0.5, width: nw, height: nh)
+        }
         let curR = Float(curRect.height * 0.5)
 
-        // 1. Opaque white thumb fades OUT on `layer` as lift rises (so sceneTex shows clean uninterrupted track;
-        //    on post-sceneTex overlay layers, keep a soft frosted backing + semi-transparent lens so it never punches through a popover).
+        // 1. Opaque white thumb fades OUT cleanly on `layer` as lift rises (recording its UI index range
+        //    so Pass 1.75 excludes the fading thumb when capturing the clean switch track on Layer >= 3!).
         let isPostSceneLayer = isPostSceneControlLayer(layer)
-        let opaqueAlpha = isPostSceneLayer ? max(1.0 - lift * 0.65, 0.35) : (1.0 - lift)
+        let thumbStartIdx = currentUIIndex(for: layer)
+        let opaqueAlpha = 1.0 - lift
         if opaqueAlpha > 0.01 {
             addSoftShadow(
                 curRect,
@@ -757,28 +756,47 @@ public extension RenderContext {
             let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, m.isLight ? 0.32 : 0.45) : .zero
             addRect(curRect, radiusPt: curR, fill: thumbCol, border: thumbBorder, borderWidthPt: increaseContrast ? 0.75 : 0, opacity: opaqueAlpha, continuous: true, clipPt: clipPt, layer: layer)
         }
+        let thumbEndIdx = currentUIIndex(for: layer)
 
-        // 2. Lifted clear refractive Liquid Glass `LiftLayer` lens fades IN on `targetGlassLayer` (post-sceneTex)!
+        // 2. Lifted clear refractive Liquid Glass `LiftLayer` lens fades IN!
+        //    - Layer 0..2: fast Pass 0 `sceneTex` path (0 prepass overhead).
+        //    - Layer >= 3 (popovers/toolbars/sheets): Pass 1.75 ROI capture (`addLiftLens`) refracting
+        //      the clean track + On/Off symbols while excluding the fading opaque thumb!
         let targetGlassLayer = resolvedControlGlassLayer(baseLayer: layer, override: glassLayer)
-        let lensOpacity = isPostSceneLayer ? (lift * 0.48) : lift
         if lift > 0.01 {
-            addSoftShadow(
-                curRect,
-                radiusPt: curR,
-                sigmaPt: m.isLight ? 5.5 : 5.0,
-                offsetYPt: 2.0,
-                color: SIMD4<Float>(0, 0, 0, (m.isLight ? 0.16 : 0.42) * lift),
-                clipPt: clipPt,
-                layer: targetGlassLayer
-            )
-            addClearGlassLens(
-                curRect,
-                radiusPt: curR,
-                strength: 1.0,
-                opacity: lensOpacity,
-                clipPt: clipPt,
-                layer: targetGlassLayer
-            )
+            if isPostSceneLayer {
+                let exclude = (resolvedLayer(targetGlassLayer) == resolvedLayer(layer) && thumbEndIdx > thumbStartIdx)
+                    ? Array(thumbStartIdx..<thumbEndIdx)
+                    : []
+                addLiftLens(
+                    curRect,
+                    radiusPt: curR,
+                    style: .controlKnob,
+                    lift: lift,
+                    excludeFromSnapshotIndices: exclude,
+                    clipPt: clipPt,
+                    layer: targetGlassLayer
+                )
+            } else {
+                addSoftShadow(
+                    curRect,
+                    radiusPt: curR,
+                    sigmaPt: 5.0,
+                    offsetYPt: 5.5,
+                    color: SIMD4<Float>(0, 0, 0, (m.isLight ? 0.06 : 0.16) * lift),
+                    clipPt: clipPt,
+                    layer: targetGlassLayer
+                )
+                addClearGlassLens(
+                    curRect,
+                    radiusPt: curR,
+                    strength: 1.0,
+                    opacity: lift,
+                    style: .controlKnob,
+                    clipPt: clipPt,
+                    layer: targetGlassLayer
+                )
+            }
         }
 
         let fullRect = CGRect(x: origin.x, y: origin.y, width: trackRect.maxX - origin.x, height: switchH)
@@ -1069,6 +1087,8 @@ public extension RenderContext {
         tickCount: Int = 0,
         isDragging: Bool = false,
         liftProgress: Float = -1, // < 0 defaults to isDragging ? 1 : 0
+        overscrollPt: CGFloat = 0,
+        stretch: SIMD2<Float> = SIMD2<Float>(1, 1),
         isFocused: Bool = false,
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
@@ -1108,28 +1128,34 @@ public extension RenderContext {
             }
         }
 
-        // Rest 20x16pt capsule thumb vs macOS 27 lifted 26x21pt cr=10.5 Liquid Glass `LiftLayer` lens!
+        // Rest 20x16pt capsule thumb vs exact live macOS 27.0.1 lifted 25x20pt cr=10.0 Liquid Glass `LiftLayer` lens!
         let restThumb = CGRect(x: thumbX, y: rect.minY, width: thumbW, height: thumbH)
-        let liftThumb = restThumb.insetBy(dx: -3.0, dy: -2.5) // exact 26x21pt measured from live AppKit LiftLayer!
+        let liftThumb = restThumb.insetBy(dx: -2.5, dy: -2.0) // exact 25x20pt (f=-2.5,-2.0,25,20) probed from live AppKit NSSlider!
         let rawLift = liftProgress >= 0 ? liftProgress : (isDragging ? 1.0 : 0.0)
-        let lift = (isEnabled && !suppressesGlassLiftLens) ? max(0, min(1, rawLift)) : 0
+        let lift = (isEnabled && !suppressesGlassLiftLens && !reduceTransparency) ? max(0, min(1, rawLift)) : 0
         let l = CGFloat(lift)
-        let curThumb = CGRect(
-            x: restThumb.minX + (liftThumb.minX - restThumb.minX) * l,
+        var curThumb = CGRect(
+            x: restThumb.minX + (liftThumb.minX - restThumb.minX) * l + overscrollPt * l,
             y: restThumb.minY + (liftThumb.minY - restThumb.minY) * l,
             width: restThumb.width + (liftThumb.width - restThumb.width) * l,
             height: restThumb.height + (liftThumb.height - restThumb.height) * l
         )
+        let effStretch = (lift > 0.01 && !reduceMotion) ? stretch : SIMD2<Float>(1, 1)
+        if abs(effStretch.x - 1.0) > 0.001 || abs(effStretch.y - 1.0) > 0.001 {
+            let nw = curThumb.width * CGFloat(effStretch.x)
+            let nh = curThumb.height * CGFloat(effStretch.y)
+            curThumb = CGRect(x: curThumb.midX - nw * 0.5, y: curThumb.midY - nh * 0.5, width: nw, height: nh)
+        }
         let curR = Float(min(curThumb.width, curThumb.height) * 0.5)
 
         if isFocused && isEnabled && isWindowActive {
             addRect(curThumb.insetBy(dx: -3.0, dy: -3.0), radiusPt: curR + 3.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
         }
 
-        // Opaque white thumb fades OUT on `layer` as lift rises so sceneTex reveals the crisp 6pt track
-        // (on post-sceneTex overlay layers, retain a frosted backing + semi-transparent lens to prevent popover punch-through).
+        // Opaque white thumb fades OUT cleanly on `layer` as lift rises (excluded from Pass 1.75 snapshot on Layer >= 3).
         let isPostSceneLayer = isPostSceneControlLayer(layer)
-        let opaqueAlpha = isPostSceneLayer ? max(1.0 - lift * 0.65, 0.35) : (1.0 - lift)
+        let thumbStartIdx = currentUIIndex(for: layer)
+        let opaqueAlpha = 1.0 - lift
         if opaqueAlpha > 0.01 {
             addSoftShadow(
                 curThumb,
@@ -1145,28 +1171,44 @@ public extension RenderContext {
             let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, m.isLight ? 0.36 : 0.48) : .zero
             addRect(curThumb, radiusPt: curR, fill: thumbFill, border: thumbBorder, borderWidthPt: increaseContrast ? 0.85 : 0, opacity: opaqueAlpha, continuous: true, clipPt: clipPt, layer: layer)
         }
+        let thumbEndIdx = currentUIIndex(for: layer)
 
-        // Lifted 26x21pt clear refractive Liquid Glass lens fades IN on `targetGlassLayer`!
+        // Lifted 25x20pt clear refractive Liquid Glass slider lens fades IN!
         let targetGlassLayer = resolvedControlGlassLayer(baseLayer: layer, override: glassLayer)
-        let lensOpacity = isPostSceneLayer ? (lift * 0.48) : lift
         if lift > 0.01 {
-            addSoftShadow(
-                curThumb,
-                radiusPt: curR,
-                sigmaPt: m.isLight ? 4.5 : 4.2,
-                offsetYPt: 1.8,
-                color: SIMD4<Float>(0, 0, 0, (m.isLight ? 0.16 : 0.42) * lift),
-                clipPt: clipPt,
-                layer: targetGlassLayer
-            )
-            addClearGlassLens(
-                curThumb,
-                radiusPt: curR,
-                strength: 1.0,
-                opacity: lensOpacity,
-                clipPt: clipPt,
-                layer: targetGlassLayer
-            )
+            if isPostSceneLayer {
+                let exclude = (resolvedLayer(targetGlassLayer) == resolvedLayer(layer) && thumbEndIdx > thumbStartIdx)
+                    ? Array(thumbStartIdx..<thumbEndIdx)
+                    : []
+                addLiftLens(
+                    curThumb,
+                    radiusPt: curR,
+                    style: .sliderKnob,
+                    lift: lift,
+                    excludeFromSnapshotIndices: exclude,
+                    clipPt: clipPt,
+                    layer: targetGlassLayer
+                )
+            } else {
+                addSoftShadow(
+                    curThumb,
+                    radiusPt: curR,
+                    sigmaPt: 4.8,
+                    offsetYPt: 5.5,
+                    color: SIMD4<Float>(0, 0, 0, (m.isLight ? 0.06 : 0.16) * lift),
+                    clipPt: clipPt,
+                    layer: targetGlassLayer
+                )
+                addClearGlassLens(
+                    curThumb,
+                    radiusPt: curR,
+                    strength: 1.0,
+                    opacity: lift,
+                    style: .sliderKnob,
+                    clipPt: clipPt,
+                    layer: targetGlassLayer
+                )
+            }
         }
 
         if registerHit {
@@ -1367,6 +1409,8 @@ public enum MacOSControls {
         progress: Float? = nil,
         dragProgress: Float? = nil,
         liftProgress: Float = 0,
+        overscrollPt: CGFloat = 0,
+        velocityPtPerSec: Float = 0,
         isPressed: Bool = false,
         isFocused: Bool = false,
         isEnabled: Bool = true,
@@ -1392,12 +1436,20 @@ public enum MacOSControls {
         } else {
             max(liftProgress, (effectivePressed && isEnabled) ? 1.0 : 0.0)
         }
+        let resolvedStretch: SIMD2<Float> = state?.resolveVelocityStretch(
+            id: id,
+            velocityPtPerSec: velocityPtPerSec,
+            isActive: dragProgress != nil,
+            reduceMotion: ctx.reduceMotion
+        ) ?? SIMD2<Float>(1, 1)
         return ctx.macSwitch(
             id: id,
             origin: origin,
             label: label,
             progress: resolvedProgress,
             liftProgress: resolvedLift,
+            overscrollPt: overscrollPt,
+            stretch: resolvedStretch,
             isOn: isOn,
             isPressed: effectivePressed,
             isFocused: isFocused,
@@ -1423,6 +1475,8 @@ public enum MacOSControls {
         progress: Float? = nil,
         dragProgress: Float? = nil,
         liftProgress: Float = 0,
+        overscrollPt: CGFloat = 0,
+        velocityPtPerSec: Float = 0,
         isPressed: Bool = false,
         isFocused: Bool = false,
         isEnabled: Bool = true,
@@ -1448,6 +1502,12 @@ public enum MacOSControls {
         } else {
             max(liftProgress, (effectivePressed && isEnabled) ? 1.0 : 0.0)
         }
+        let resolvedStretch: SIMD2<Float> = state?.resolveVelocityStretch(
+            id: id,
+            velocityPtPerSec: velocityPtPerSec,
+            isActive: dragProgress != nil,
+            reduceMotion: ctx.reduceMotion
+        ) ?? SIMD2<Float>(1, 1)
         let switchOrigin = CGPoint(
             x: rectPt.width > 54.0 ? (rectPt.maxX - 54.0) : rectPt.minX,
             y: round(rectPt.midY - 12.0)
@@ -1458,6 +1518,8 @@ public enum MacOSControls {
             label: nil,
             progress: resolvedProgress,
             liftProgress: resolvedLift,
+            overscrollPt: overscrollPt,
+            stretch: resolvedStretch,
             isOn: isOn,
             isPressed: effectivePressed,
             isFocused: isFocused,
@@ -1594,6 +1656,8 @@ public enum MacOSControls {
         tickCount: Int = 0,
         isDragging: Bool = false,
         liftProgress: Float = -1,
+        overscrollPt: CGFloat = 0,
+        velocityPtPerSec: Float = 0,
         isFocused: Bool = false,
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
@@ -1605,14 +1669,21 @@ public enum MacOSControls {
         zOrder: Int = 20,
         registerHit: Bool = true
     ) -> CGRect {
+        let effectiveDragging = isDragging || (ctx.pressedElementID == id)
         let resolvedLift: Float
         if liftProgress >= 0 {
             resolvedLift = liftProgress
         } else if let state {
-            resolvedLift = state.resolveLift(id: id, isLifted: isDragging && isEnabled, reduceMotion: ctx.reduceMotion)
+            resolvedLift = state.resolveLift(id: id, isLifted: effectiveDragging && isEnabled, reduceMotion: ctx.reduceMotion)
         } else {
-            resolvedLift = -1
+            resolvedLift = effectiveDragging ? 1.0 : 0.0
         }
+        let resolvedStretch: SIMD2<Float> = state?.resolveVelocityStretch(
+            id: id,
+            velocityPtPerSec: velocityPtPerSec,
+            isActive: effectiveDragging,
+            reduceMotion: ctx.reduceMotion
+        ) ?? SIMD2<Float>(1, 1)
         return ctx.macSlider(
             id: id,
             rect: rectPt,
@@ -1620,8 +1691,10 @@ public enum MacOSControls {
             knobWidthPt: knobWidthPt,
             label: label,
             tickCount: tickCount,
-            isDragging: isDragging,
+            isDragging: effectiveDragging,
             liftProgress: resolvedLift,
+            overscrollPt: overscrollPt,
+            stretch: resolvedStretch,
             isFocused: isFocused,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,

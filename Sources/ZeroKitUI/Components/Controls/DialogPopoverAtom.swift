@@ -33,24 +33,30 @@ public enum DialogPopoverAtom {
 
         ctx.withLayer(.overlay) {
             ctx.addRect(CGRect(origin: .zero, size: viewportPt), fill: SIMD4(0, 0, 0, 0.34 * p))
-            ctx.addSoftShadow(rect, radiusPt: ctx.themeRadius(18), sigmaPt: 26, offsetYPt: 14, color: SIMD4(0, 0, 0, 0.42 * p), occluderOpaque: true)
-            ctx.addLiquidGlass(rect, radiusPt: ctx.themeRadius(18), opacity: p)
-            let gPrim = ctx.glassInk(.primary)
-            let gSec = ctx.glassInk(.secondary)
-            ctx.withOpacity(p) {
-                ctx.drawText(title, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 16), role: .semibold, sizePt: 15, ink: gPrim, maxWidthPt: rect.width - 36)
-                let bodyTop: CGFloat
-                if let sub = subtitle, !sub.isEmpty {
-                    ctx.drawText(sub, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 38), role: .regular, sizePt: 12, ink: gSec, maxWidthPt: rect.width - 36)
-                    bodyTop = rect.minY + 62
-                } else {
-                    bodyTop = rect.minY + 46
+            let dialogScale: Float = ctx.reduceMotion ? 1.0 : (0.96 + 0.04 * p)
+            let dialogPivot = CGPoint(x: rect.midX, y: rect.midY)
+            ctx.withTransform(pivotPt: dialogPivot, scale: dialogScale) {
+                if !ctx.reduceTransparency {
+                    ctx.addSoftShadow(rect, radiusPt: ctx.themeRadius(18), sigmaPt: 26, offsetYPt: 14, color: SIMD4(0, 0, 0, 0.42 * p), occluderOpaque: true)
                 }
-                let bodyRect = CGRect(x: rect.minX + 18, y: bodyTop, width: max(40, rect.width - 36), height: max(20, rect.maxY - bodyTop - 16))
-                if entry.isDismissing {
-                    ctx.withHitsDisabled { body(bodyRect, entry.baseZOrder) }
-                } else {
-                    body(bodyRect, entry.baseZOrder)
+                ctx.addLiquidGlass(rect, radiusPt: ctx.themeRadius(18), opacity: p)
+                let gPrim = ctx.glassInk(.primary)
+                let gSec = ctx.glassInk(.secondary)
+                ctx.withOpacity(p) {
+                    ctx.drawText(title, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 16), role: .semibold, sizePt: 15, ink: gPrim, maxWidthPt: rect.width - 36)
+                    let bodyTop: CGFloat
+                    if let sub = subtitle, !sub.isEmpty {
+                        ctx.drawText(sub, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 38), role: .regular, sizePt: 12, ink: gSec, maxWidthPt: rect.width - 36)
+                        bodyTop = rect.minY + 62
+                    } else {
+                        bodyTop = rect.minY + 46
+                    }
+                    let bodyRect = CGRect(x: rect.minX + 18, y: bodyTop, width: max(40, rect.width - 36), height: max(20, rect.maxY - bodyTop - 16))
+                    if entry.isDismissing {
+                        ctx.withHitsDisabled { body(bodyRect, entry.baseZOrder) }
+                    } else {
+                        body(bodyRect, entry.baseZOrder)
+                    }
                 }
             }
         }
@@ -81,13 +87,19 @@ public enum DialogPopoverAtom {
         )
         overlays.updateContentRect(id: id, rectPt: placement.rectPt)
         ctx.withLayer(.overlay) {
-            ctx.addSoftShadow(placement.rectPt, radiusPt: ctx.themeRadius(14), sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28 * p), occluderOpaque: true)
-            ctx.addLiquidGlass(placement.rectPt, radiusPt: ctx.themeRadius(14), opacity: p)
-            ctx.withOpacity(p) {
-                if entry.isDismissing {
-                    ctx.withHitsDisabled { body(placement, entry.baseZOrder) }
-                } else {
-                    body(placement, entry.baseZOrder)
+            let popScale: Float = ctx.reduceMotion ? 1.0 : (0.96 + 0.04 * p)
+            let popPivot = CGPoint(x: placement.rectPt.midX, y: placement.rectPt.midY)
+            ctx.withTransform(pivotPt: popPivot, scale: popScale) {
+                if !ctx.reduceTransparency {
+                    ctx.addSoftShadow(placement.rectPt, radiusPt: ctx.themeRadius(14), sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28 * p), occluderOpaque: true)
+                }
+                ctx.addLiquidGlass(placement.rectPt, radiusPt: ctx.themeRadius(14), opacity: p)
+                ctx.withOpacity(p) {
+                    if entry.isDismissing {
+                        ctx.withHitsDisabled { body(placement, entry.baseZOrder) }
+                    } else {
+                        body(placement, entry.baseZOrder)
+                    }
                 }
             }
         }

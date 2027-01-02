@@ -51,6 +51,8 @@ public enum ToggleAtom {
             isOn: behavior.isOn,
             progress: springProgress,
             dragProgress: behavior.dragProgress,
+            overscrollPt: behavior.overscrollPt,
+            velocityPtPerSec: behavior.dragVelocityPtPerSec,
             isPressed: behavior.isPressed,
             isFocused: isFocused,
             isEnabled: !behavior.isDisabled,
