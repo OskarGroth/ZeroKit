@@ -333,6 +333,23 @@ public enum ZeroKitLinter {
             }
         }
 
+        // Rule 7: `inverted-scroll-delta` — `ZeroKitCanvasView` already negates `NSEvent.scrollingDeltaY/X` once
+        // (honoring macOS Natural vs. Traditional scrolling); passing `delta: -deltaY` / `-deltaX` into
+        // `ScrollAxisState.applyScrollInput` or `applyShelfScrollWithAlignedSnap` double-negates it and inverts scrolling for all users.
+        for idx in 0..<lexed.codeLines.count {
+            let lineInfo = lexed.codeLines[idx]
+            if let match = findInvertedScrollDelta(in: lineInfo.code, previousLines: lexed.codeLines, index: idx) {
+                guard !isAllowed("inverted-scroll-delta", line: match.callLine) else { continue }
+                emit(
+                    rule: "inverted-scroll-delta",
+                    line: lineInfo.line,
+                    column: match.column,
+                    message: "Double-negated `delta: -\(match.identifier)` in `\(match.callName)` inverts scrolling for all users",
+                    fix: "Pass `delta: \(match.identifier)` directly (`ZeroKitCanvasView` already sign-normalizes scroll deltas for Natural vs. Traditional scrolling), or add `// zk:allow(inverted-scroll-delta)` if an explicit inversion is intentional."
+                )
+            }
+        }
+
         return diagnostics
     }
 
@@ -571,6 +588,106 @@ public enum ZeroKitLinter {
                 }
             }
             searchStart = range.upperBound
+        }
+        return nil
+    }
+
+    private static func findInvertedScrollDelta(
+        in code: String,
+        previousLines: [CodeLine],
+        index: Int
+    ) -> (column: Int, identifier: String, callName: String, callLine: Int)? {
+        let scrollCallNames = ["applyScrollInput", "applyShelfScrollWithAlignedSnap"]
+
+        func findUnclosedScrollCall(in fragment: Substring) -> (name: String, openDepth: Int)? {
+            var bestMatch: (name: String, openIdx: String.Index)?
+            for name in scrollCallNames {
+                let needle = "\(name)("
+                var s = fragment.startIndex
+                while let r = fragment.range(of: needle, range: s..<fragment.endIndex) {
+                    let leftOK = (r.lowerBound == fragment.startIndex) || !isIdentChar(fragment[fragment.index(before: r.lowerBound)])
+                    if leftOK {
+                        let openIdx = fragment.index(before: r.upperBound)
+                        if bestMatch == nil || openIdx > bestMatch!.openIdx {
+                            bestMatch = (name, openIdx)
+                        }
+                    }
+                    s = r.upperBound
+                }
+            }
+            guard let best = bestMatch else { return nil }
+            var depth = 0
+            for ch in fragment[best.openIdx...] {
+                if ch == "(" { depth += 1 }
+                else if ch == ")" {
+                    depth -= 1
+                    if depth <= 0 { return nil }
+                }
+            }
+            return depth > 0 ? (best.name, depth) : nil
+        }
+
+        var searchStart = code.startIndex
+        while let deltaRange = code.range(of: "delta:", range: searchStart..<code.endIndex) {
+            let leftOK = (deltaRange.lowerBound == code.startIndex) || !isIdentChar(code[code.index(before: deltaRange.lowerBound)])
+            if leftOK {
+                var rest = code[deltaRange.upperBound...].drop(while: { $0 == " " || $0 == "\t" })
+                while rest.hasPrefix("(") {
+                    rest = rest.dropFirst().drop(while: { $0 == " " || $0 == "\t" })
+                }
+                if rest.hasPrefix("-") {
+                    var afterMinus = rest.dropFirst().drop(while: { $0 == " " || $0 == "\t" })
+                    while afterMinus.hasPrefix("(") {
+                        afterMinus = afterMinus.dropFirst().drop(while: { $0 == " " || $0 == "\t" })
+                    }
+                    for ident in ["deltaY", "deltaX"] {
+                        if afterMinus.hasPrefix(ident) {
+                            let endIdx = afterMinus.index(afterMinus.startIndex, offsetBy: ident.count)
+                            let rightOK = (endIdx == afterMinus.endIndex) || !isIdentChar(afterMinus[endIdx])
+                            if rightOK {
+                                let prefixSameLine = code[..<deltaRange.lowerBound]
+                                if let same = findUnclosedScrollCall(in: prefixSameLine) {
+                                    let col = code.distance(from: code.startIndex, to: deltaRange.lowerBound) + 1
+                                    return (col, ident, same.name, previousLines[index].line)
+                                }
+                                // Multi-line call: walk up to 2 preceding lines and verify paren balance from the call's `(` through `delta:`.
+                                let low = max(0, index - 2)
+                                for p in stride(from: index - 1, through: low, by: -1) {
+                                    let prevCode = previousLines[p].code
+                                    if let prevMatch = findUnclosedScrollCall(in: prevCode[...]) {
+                                        var depth = prevMatch.openDepth
+                                        var closedBeforeDelta = false
+                                        for mid in (p + 1)..<index {
+                                            for ch in previousLines[mid].code {
+                                                if ch == "(" { depth += 1 }
+                                                else if ch == ")" {
+                                                    depth -= 1
+                                                    if depth <= 0 { closedBeforeDelta = true; break }
+                                                }
+                                            }
+                                            if closedBeforeDelta { break }
+                                        }
+                                        if !closedBeforeDelta {
+                                            for ch in prefixSameLine {
+                                                if ch == "(" { depth += 1 }
+                                                else if ch == ")" {
+                                                    depth -= 1
+                                                    if depth <= 0 { closedBeforeDelta = true; break }
+                                                }
+                                            }
+                                        }
+                                        if !closedBeforeDelta && depth > 0 {
+                                            let col = code.distance(from: code.startIndex, to: deltaRange.lowerBound) + 1
+                                            return (col, ident, prevMatch.name, previousLines[p].line)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            searchStart = deltaRange.upperBound
         }
         return nil
     }

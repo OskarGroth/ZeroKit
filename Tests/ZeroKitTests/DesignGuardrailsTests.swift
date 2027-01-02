@@ -114,6 +114,54 @@ final class DesignGuardrailsTests: XCTestCase {
             context: .init(relativePath: "Sources/ZeroKitBlocks/MyBlock.swift", isZeroKitRepo: true)
         )
         XCTAssertTrue(okStorage.isEmpty, "Expected zero violations for portable helper, iOS branch, and MTLBuffer .storageModeShared, got: \(okStorage)")
+
+        // 7. inverted-scroll-delta (catches double-negated -deltaY/-deltaX on single/multi-line applyScrollInput & applyShelfScrollWithAlignedSnap, allows direct deltaY, unrelated calls, literals & zk:allow)
+        let badScrollY = ZeroKitLinter.lintSource(
+            "listScroll.applyScrollInput(delta: -deltaY, phase: phase, momentumPhase: momentumPhase)\n",
+            context: .init(relativePath: "Sources/MyApp/Feed.swift", isZeroKitRepo: false)
+        )
+        XCTAssertEqual(badScrollY.map(\.rule), ["inverted-scroll-delta"])
+
+        let badScrollMultiline = ZeroKitLinter.lintSource(
+            """
+            shelfScroll.applyScrollInput(
+                delta: (-deltaX),
+                phase: phase,
+                momentumPhase: momentumPhase
+            )
+            """,
+            context: .init(relativePath: "Sources/MyApp/Shelf.swift", isZeroKitRepo: false)
+        )
+        XCTAssertEqual(badScrollMultiline.map(\.rule), ["inverted-scroll-delta"])
+
+        let badShelfSnapAndParens = ZeroKitLinter.lintSource(
+            """
+            shelfScroll.applyShelfScrollWithAlignedSnap(delta: -(deltaX), phase: phase, momentumPhase: momentumPhase, cardStridePt: 220)
+            listScroll.applyScrollInput(delta: -(deltaY), phase: phase, momentumPhase: momentumPhase)
+            """,
+            context: .init(relativePath: "Sources/MyApp/Shelf.swift", isZeroKitRepo: false)
+        )
+        XCTAssertEqual(badShelfSnapAndParens.map(\.rule), ["inverted-scroll-delta", "inverted-scroll-delta"])
+
+        let okScroll = ZeroKitLinter.lintSource(
+            """
+            listScroll.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase)
+            parallax.nudge(delta: -deltaY)
+            listScroll.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase); other.nudge(delta: -deltaY)
+            shelfScroll.applyScrollInput(delta: deltaX * dir, phase: phase, momentumPhase: momentumPhase)
+            testScroll.applyScrollInput(delta: -60, phase: .began, momentumPhase: [])
+            // zk:allow(inverted-scroll-delta): intentional custom flip
+            customScroll.applyScrollInput(delta: -deltaY, phase: phase, momentumPhase: momentumPhase)
+            // zk:allow(inverted-scroll-delta): intentional multiline flip
+            shelfScroll.applyScrollInput(
+                delta: -deltaX,
+                phase: phase,
+                momentumPhase: momentumPhase
+            )
+            """,
+            context: .init(relativePath: "Sources/MyApp/Feed.swift", isZeroKitRepo: false)
+        )
+        XCTAssertTrue(okScroll.isEmpty, "Expected zero violations for direct deltaY, unrelated calls, RTL multiplier, literals, and zk:allow, got: \(okScroll)")
     }
 
     // MARK: - 2. RenderScene Structural & Polarity Audit (CPU-Safe)

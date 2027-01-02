@@ -274,7 +274,18 @@ public extension ZeroKitPointerInputHandling {
 /// Optional trackpad/wheel scroll, pinch-zoom, scroll-to-visible, and overlay scrollbar capabilities.
 @MainActor
 public protocol ZeroKitScrollInputHandling: AnyObject {
+    /// Handles vertical scroll input from trackpad or mouse wheel.
+    ///
+    /// - Parameter deltaY: Already sign-normalized by `ZeroKitCanvasView` from `NSEvent.scrollingDeltaY`
+    ///   (honoring the user's macOS Natural vs. Traditional scrolling preference): positive `deltaY` scrolls
+    ///   downward (increases `ScrollAxisState.offset`). Pass `delta: deltaY` directly into
+    ///   `ScrollAxisState.applyScrollInput` — do **not** negate it again.
     func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize)
+    /// Handles horizontal scroll input inside a registered horizontal scroll zone.
+    ///
+    /// - Parameter deltaX: Already sign-normalized by `ZeroKitCanvasView` from `NSEvent.scrollingDeltaX`
+    ///   (positive `deltaX` scrolls right / increases `ScrollAxisState.offset`). Pass `delta: deltaX`
+    ///   directly (or scaled by `-1` only for explicit RTL layout inversion).
     func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize)
     func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double)
     func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool
