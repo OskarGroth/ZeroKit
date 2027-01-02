@@ -846,6 +846,8 @@ internal extension RenderContext {
                         if cmd.customPipeline === ZeroKitUIPipelines.mediaCard {
                             cmd.customPipeline = ShowcasePipelines.eraMediaCard
                             cmd.fragmentUniforms = eraCardParamBytes
+                        } else if cmd.customPipeline === ZeroKitUIPipelines.liquidField {
+                            cmd.customPipeline = ShowcasePipelines.eraLiquidField
                         }
                         layerQuads[l][i] = cmd
                     }

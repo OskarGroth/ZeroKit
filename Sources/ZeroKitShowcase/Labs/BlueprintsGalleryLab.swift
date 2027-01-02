@@ -388,6 +388,13 @@ public final class BlueprintsGalleryLab {
             )
             formControls.draw(into: ctx, boundsPt: cardRect, hoveredID: hoveredID, focusedID: focusedID)
         case .behaviorsProof:
+            behaviorsProof.wrapSkinDraw = { skin, body in
+                if skin == .glass {
+                    body()
+                } else {
+                    ctx.withoutStyleTransform(body)
+                }
+            }
             behaviorsProof.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         }
     }

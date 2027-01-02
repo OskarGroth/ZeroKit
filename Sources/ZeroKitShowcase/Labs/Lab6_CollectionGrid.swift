@@ -199,7 +199,7 @@ public final class CollectionGridLab {
         let area = CGRect(x: rect.minX, y: rect.minY, width: metalW, height: rect.height)
         let pad: CGFloat = (showSwiftUITwin && viewMode == .gallery) ? 12 : 18
         let useTwoRowBar = (viewMode == .gallery) && (area.width - pad * 2 < 780)
-        let barH: CGFloat = useTwoRowBar ? 70 : 38
+        let barH: CGFloat = useTwoRowBar ? 78 : 38
         let barRect = CGRect(x: area.minX + pad, y: area.minY + 4, width: area.width - pad * 2, height: barH)
         lastToolbarRectPt = barRect
         ctx.recordNamedRect("lab6_toolbar", rectPt: barRect)
@@ -270,7 +270,7 @@ public final class CollectionGridLab {
         }
 
         if useTwoRowBar {
-            let row2Y = barRect.minY + 38
+            let row2Y = barRect.minY + 44
             var row2Left = barRect.minX
             if cbsFitRow1 {
                 // Row 2 Left: All / Photos / Video filter pills (cleanly balanced opposite Thumbnail Size slider!)

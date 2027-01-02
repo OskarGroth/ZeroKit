@@ -131,6 +131,10 @@ public final class BehaviorsSkinProofBlueprint {
     /// The host should move keyboard focus to this hit region, e.g. `canvasView.setKeyboardFocus(to:)`.
     public var onMoveFocus: ((String) -> Void)?
 
+    /// Optional host wrapper invoked around each skin column during `draw(...)` (e.g. Showcase uses this
+    /// to keep custom non-macOS skins isolated from global era styling while letting `.glass` morph).
+    public var wrapSkinDraw: ((Skin, () -> Void) -> Void)?
+
     public var scrollY = ScrollAxisState()
     public let controlState = ControlStateStore()
     public private(set) var tracks: [Skin: Tracks] = [:]
@@ -789,12 +793,21 @@ public final class BehaviorsSkinProofBlueprint {
                     hoveredID: hoveredID,
                     focused: parsedFocus
                 )
+                let drawOne: () -> Tracks = { [self] in
+                    switch skin {
+                    case .glass: return drawGlass(into: ctx, f, visibleClip: drawClip)
+                    case .editorial: return drawEditorial(into: ctx, f)
+                    case .studio: return drawStudio(into: ctx, f)
+                    case .crt: return drawCRT(into: ctx, f)
+                    }
+                }
                 let rawTracks: Tracks
-                switch skin {
-                case .glass: rawTracks = drawGlass(into: ctx, f, visibleClip: drawClip)
-                case .editorial: rawTracks = drawEditorial(into: ctx, f)
-                case .studio: rawTracks = drawStudio(into: ctx, f)
-                case .crt: rawTracks = drawCRT(into: ctx, f)
+                if let wrap = wrapSkinDraw {
+                    var captured: Tracks?
+                    wrap(skin) { captured = drawOne() }
+                    rawTracks = captured ?? drawOne()
+                } else {
+                    rawTracks = drawOne()
                 }
                 lastRawTracks[skin] = rawTracks
                 tracks[skin] = rawTracks.visible(for: skin, normalizedLevel: level.normalized, glassLift: glassLift, in: drawClip)

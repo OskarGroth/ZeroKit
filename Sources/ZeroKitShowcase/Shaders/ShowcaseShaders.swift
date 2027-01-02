@@ -1660,10 +1660,6 @@ inline float4 evaluateShowcaseUISurface(
         return outVec;
     }
 
-    // Mode 10: N-Body Calibrated Apple Liquid Glass SDF Field (up to 10 live capsules + capillary ripple waves!)
-    // Uses ZeroKit's exact macOS 27 calibrated Apple Liquid Glass optics (0.31/255 MAE): variable-blur inner refraction,
-    // 2-tap BlurFill, outer refraction, MaxLuma + decoupled FaceColorMatrix, edge bleed, erfc ring shadow,
-    // @2 CASDFKeyFillHighlightEffect + vibrant rim + meniscus catch-light, and 0.5pt outer bevel (ZERO fake plastic blobs!).
     // Mode 9: True Analytical Ray-Traced 3D Refractive Crystal Sphere (morphs seamlessly 2D Liquid Glass <-> 3D Zeiss Crystal Sphere!)
     if (mode > 8.5) {
         float R = max(min(halfSize.x, halfSize.y), 2.0);
@@ -2834,6 +2830,233 @@ fragment float4 glyphQuadFragmentPlusDarker(
 ) {
     return zkClampedVibrantBlend(evaluateShowcaseGlyphQuad(in, atlasTex), dst, true);
 }
+
+// ============================================================================
+// Showcase Era-Morphed Liquid-Crystal SDF Field (40-Year Apple UI Era Morph)
+// ============================================================================
+
+struct ShowcaseLiquidFieldOut {
+    float4 position [[position]];
+    float2 localTopLeft;
+    float2 sampleUV;
+    float2 uvScale;
+    float2 invRes;
+    float2 pixelPos;
+    float2 localClipPos;
+    float4 rect;
+    float4 clipRect;
+    float4 params0;
+    float4 params1;
+    float4 params2;
+};
+
+struct ShowcaseLiquidFieldUniforms {
+    float4 meta;
+    float4 shapes[10];
+    float4 radii[10];
+    float4 ripples[3];
+    float4 style;
+};
+
+inline float evalShowcaseLiquidFieldSDF(float2 pLocalPt, constant ShowcaseLiquidFieldUniforms& lf, thread float& outMeniscus) {
+    int count = min(10, int(lf.meta.x + 0.5));
+    float k = max(lf.meta.y, 1.0);
+    float d = 1e6;
+    float men = 0.0;
+    for (int i = 0; i < count; ++i) {
+        float4 sh = lf.shapes[i];
+        float4 rd = lf.radii[i];
+        float2 q = pLocalPt - sh.xy;
+        if (abs(rd.y) > 1e-4) {
+            q = float2(q.x * rd.z + q.y * rd.y, -q.x * rd.y + q.y * rd.z);
+        }
+        float di = appleSupercircleSDF(q, max(sh.zw, float2(1.0)), rd.x).x;
+        if (i == 0) {
+            d = di;
+        } else {
+            float h = clamp(0.5 + 0.5 * (di - d) / k, 0.0, 1.0);
+            men = max(men, 4.0 * h * (1.0 - h));
+            d = mix(di, d, h) - k * h * (1.0 - h);
+        }
+    }
+    outMeniscus = men;
+    return d;
+}
+
+vertex ShowcaseLiquidFieldOut eraLiquidFieldVertex(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    const device TexturedQuadInstance* instances [[buffer(0)]],
+    constant UIFrameUniforms& frame [[buffer(1)]]
+) {
+    TexturedQuadInstance inst = instances[iid];
+    float2 resolution = max(frame.resolution, float2(1.0));
+    float2 corners[6] = {
+        float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0),
+        float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0)
+    };
+    float2 uv = corners[vid];
+    float2 localTL = uv * inst.rect.zw;
+    float2 localClipPos = inst.rect.xy + localTL;
+    float2 pixelPos = localClipPos;
+    if (abs(inst.xform.z) > 1e-5 || abs(inst.xform.w - 1.0) > 1e-5) {
+        float2 rd = pixelPos - inst.xform.xy;
+        pixelPos = inst.xform.xy + float2(rd.x * inst.xform.w - rd.y * inst.xform.z,
+                                          rd.x * inst.xform.z + rd.y * inst.xform.w);
+    }
+    float2 ndc = (pixelPos / resolution) * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+
+    ShowcaseLiquidFieldOut out;
+    out.position = float4(ndc, 0.0, 1.0);
+    out.localTopLeft = localTL;
+    out.sampleUV = (pixelPos / resolution) * frame.uvScale;
+    out.uvScale = frame.uvScale;
+    out.invRes = frame.uvScale / resolution;
+    out.pixelPos = pixelPos;
+    out.localClipPos = localClipPos;
+    out.rect = inst.rect;
+    out.clipRect = inst.clipRect;
+    out.params0 = inst.params0;
+    out.params1 = inst.params1;
+    out.params2 = inst.params2;
+    return out;
+}
+
+fragment float4 eraLiquidFieldFragment(
+    ShowcaseLiquidFieldOut in [[stage_in]],
+    texture2d<float> glassMipTex [[texture(10)]],
+    texture2d<float> sceneTex [[texture(11)]],
+    constant ShowcaseLiquidFieldUniforms& liquidField [[buffer(0)]],
+    constant ShowcaseFrameUniforms& ext [[buffer(3)]]
+) {
+    if (isClippedDual(in.position.xy, in.localClipPos, in.clipRect)) {
+        discard_fragment();
+    }
+    constexpr sampler s(address::clamp_to_edge, filter::linear);
+    constexpr sampler sMip(address::clamp_to_edge, filter::linear, mip_filter::linear);
+
+    float2 styleAux = float2(clamp(5.0 - ext.eraAux.x, 0.0, 5.0), ext.eraAux.y);
+    float lightMode = in.params1.x;
+    float gs = saturate(in.params1.y);
+    float backing = max(in.params1.w, 1.0);
+    float opacity = in.params0.w;
+    float2 pPt = in.localTopLeft / backing;
+
+    float meniscus = 0.0;
+    float dPt = evalShowcaseLiquidFieldSDF(pPt, liquidField, meniscus);
+    float aaPt = max(fwidth(dPt), 1e-4);
+    float coverage = saturate(0.5 - dPt / aaPt);
+
+    float userFrost = saturate(liquidField.meta.z);
+    float reduceTransp = in.params2.x;
+
+    float eps = 0.55;
+    float tmpM = 0.0;
+    float dx = evalShowcaseLiquidFieldSDF(pPt + float2(eps, 0.0), liquidField, tmpM) - dPt;
+    float dy = evalShowcaseLiquidFieldSDF(pPt + float2(0.0, eps), liquidField, tmpM) - dPt;
+    float2 baseNrm = normalize(float2(dx, dy) + float2(1e-5, 0.0));
+
+    int rCount = min(3, int(liquidField.meta.w + 0.5));
+    float2 rippleNrm = float2(0.0);
+    for (int ri = 0; ri < rCount; ++ri) {
+        float4 rp = liquidField.ripples[ri];
+        if (rp.w > 0.002 && rp.z < 1.8) {
+            float2 dv = pPt - rp.xy;
+            float dist = length(dv);
+            float front = rp.z * 210.0;
+            float env = exp(-rp.z * 2.8) * exp(-abs(dist - front) * 0.024) * rp.w;
+            float wave = sin(dist * 0.24 - rp.z * 17.0) * env;
+            rippleNrm += (dv / max(dist, 2.0)) * wave * 0.24;
+        }
+    }
+    float2 nrm = normalize(baseNrm + rippleNrm);
+
+    float shadMen = 0.0;
+    float dShad = evalShowcaseLiquidFieldSDF(pPt - float2(0.0, 9.0), liquidField, shadMen);
+    float shadAlpha = smoothstep(22.0, -2.0, dShad) * mix(0.42, 0.16, lightMode) * (1.0 - coverage);
+    if (coverage <= 0.002 && shadAlpha <= 0.002) discard_fragment();
+
+    float2 minUV = float2(0.001);
+    float2 maxUV = max(in.uvScale - float2(0.001), float2(0.002));
+    float2 dispDir = nrm * backing * in.invRes;
+    float2 texSize0 = float2(float(max(1u, glassMipTex.get_width(0))), float(max(1u, glassMipTex.get_height(0))));
+    float2 quarterTexel = float2(0.25) / texSize0;
+
+    float w84, w97, w01, w07, w12, w14, w26;
+    appleEraWeights(styleAux.x, styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+
+    float3 col = float3(0.0);
+    if (coverage > 0.002 && w26 > 0.001) {
+        if (reduceTransp > 0.5) {
+            col = (lightMode > 0.5) ? float3(0.92, 0.94, 0.97) : float3(0.16, 0.19, 0.25);
+        } else {
+            float negD = -dPt;
+            float innerDisp = appleRefractionOffset(negD, 1.0 / 20.0, -60.0 * gs);
+            float2 refrUV = clamp(in.sampleUV + innerDisp * dispDir, minUV, maxUV);
+            float refrD = innerDisp + dPt;
+            float s0 = saturate((refrD + 36.0) / 35.0);
+            float s1 = saturate(refrD + 1.0);
+            float blurAlpha = 0.8 - s0 * 0.4 - s1 * (-0.1);
+            float effBlurR = blurAlpha * 5.0 * userFrost;
+            float baseLod = appleBlurRadiusToLod(effBlurR);
+            float4 baseRaw = (effBlurR < 0.25)
+                ? zkSanitize4(sceneTex.sample(s, refrUV))
+                : glassMipTex.sample(sMip, refrUV, level(baseLod));
+            float3 baseRGB = baseRaw.rgb / max(baseRaw.a, 1e-6);
+
+            float bfLod = appleBlurRadiusToLod(mix(1.5, 8.0, userFrost));
+            float2 bfOff = float2(bfLod) * quarterTexel;
+            float4 bfAvg = (glassMipTex.sample(sMip, clamp(in.sampleUV + bfOff, minUV, maxUV), level(bfLod))
+                          + glassMipTex.sample(sMip, clamp(in.sampleUV - bfOff, minUV, maxUV), level(bfLod))) * 0.5;
+            float3 bfRGB = bfAvg.rgb / max(bfAvg.a, 1e-6);
+
+            float3 blendedDark = 0.9 * min(baseRGB, bfRGB) + 0.1 * baseRGB;
+            float3 blendedLight = 0.9 * max(baseRGB, bfRGB) + 0.1 * baseRGB;
+            float3 faceRGB = mix(mix(blendedDark, blendedLight, lightMode), bfRGB, 0.5 * userFrost);
+
+            float outerDisp = appleRefractionOffset(negD, 1.0 / 39.2, 49.0 * gs);
+            float4 outerRaw = glassMipTex.sample(sMip, clamp(in.sampleUV + outerDisp * dispDir, minUV, maxUV), level(max(0.0, baseLod - 0.5)));
+            float3 outerRGB = outerRaw.rgb / max(outerRaw.a, 1e-6);
+            faceRGB = mix(faceRGB, outerRGB, saturate(dPt + 1.0) * 0.6);
+
+            float3 darkCol = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, mix(0.25, 0.65, userFrost)), 1.125, mix(0.04, 0.125, userFrost), 1.3, float4(0.0));
+            float3 lightCol = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - 0.94), 1.03, mix(0.16, 0.40, userFrost), 1.2, float4(1.0, 1.0, 1.0, mix(0.06, 0.20, userFrost)));
+            col = mix(darkCol, lightCol, lightMode);
+
+            float ndotl = -nrm.y;
+            float tS = saturate(negD / 1.0);
+            float fS = (tS < 1.0) ? (0.25 + 0.75 * (1.0 - tS)) : 0.0;
+            float aaS = saturate(negD / aaPt + 0.5) * saturate((1.0 - negD) / aaPt + 0.5);
+            float lkS = saturate(ndotl) * fS * aaS;
+            float lfS = saturate(-ndotl) * fS * aaS;
+            float menRim = meniscus * fS * aaS * 0.35;
+            float rimA = saturate((lkS + lfS + menRim) * gs);
+            col = saturate(col * (1.0 - rimA) + appleVibrantRimColor(col) * rimA);
+        }
+    }
+
+    if (styleAux.x < 4.999 && coverage > 0.002) {
+        float2 uvM = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
+        float4 fRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.8));
+        float3 c14 = mix(fRaw.rgb / max(fRaw.a, 1e-6), mix(float3(0.14, 0.15, 0.17), float3(0.96, 0.97, 0.99), lightMode), 0.65);
+        float hair14 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.50, 1.05, -dPt));
+        c14 = mix(c14, mix(float3(1.0), float3(0.0), lightMode), hair14 * 0.22);
+        float3 c12 = ios6GlossShade(mix(float3(0.11, 0.30, 0.68), float3(0.12, 0.34, 0.74), lightMode), uvM, in.pixelPos, lightMode, 0.85);
+        float3 c07 = leopard2007Shade(styleAux.y > 0.5 ? float3(0.14, 0.45, 0.90) : float3(0.09, 0.34, 0.76), uvM, in.pixelPos, styleAux.y, 1.0);
+        float3 c01 = aquaGelShade(styleAux.y > 0.5 ? float3(0.10, 0.46, 0.94) : float3(0.06, 0.32, 0.76), uvM, float2(64.0, 64.0), 1.0);
+        float3 c97 = platinum1997Shade(float3(0.84, 0.84, 0.86), uvM, in.pixelPos, in.rect.zw, backing, 0.0);
+        float rim84 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(1.6, 2.2, -dPt));
+        float3 c84 = mix(float3(1.0, 1.0, 0.98), float3(0.0), rim84);
+        col = saturate(c84 * w84 + c97 * w97 + c01 * w01 + c07 * w07 + c12 * w12 + c14 * w14 + col * w26);
+    }
+
+    float outA = saturate(coverage + shadAlpha);
+    if (outA <= 0.002) discard_fragment();
+    float3 finalRGB = (col * coverage) / max(outA, 1e-4);
+    float dither = (interleavedGradientNoise(in.position.xy) - 0.5) / 255.0;
+    return float4(saturate(finalRGB + dither), outA * opacity);
+}
 """#
 
     /// Composed Showcase MSL library inheriting canonical `ZeroKitCore` structs, SDF math,
@@ -2861,12 +3084,19 @@ fragment float4 glyphQuadFragmentPlusDarker(
 
 }
 
-/// Shared precompiled `CustomQuadPipeline` instances for Showcase-only effects (e.g. Time Machine era cards).
+/// Shared precompiled `CustomQuadPipeline` instances for Showcase-only effects (Time Machine era cards & liquid fields).
 public enum ShowcasePipelines {
     public static let eraMediaCard = CustomQuadPipeline(
         label: "ZeroKitShowcase.EraMediaCard",
         vertexFunction: "eraMediaCardVertex",
         fragmentFunction: "eraMediaCardFragment",
+        libraryProvider: { ShowcaseShaderSource.makeLibrary(device: $0) }
+    )
+
+    public static let eraLiquidField = CustomQuadPipeline(
+        label: "ZeroKitShowcase.EraLiquidField",
+        vertexFunction: "eraLiquidFieldVertex",
+        fragmentFunction: "eraLiquidFieldFragment",
         libraryProvider: { ShowcaseShaderSource.makeLibrary(device: $0) }
     )
 }
