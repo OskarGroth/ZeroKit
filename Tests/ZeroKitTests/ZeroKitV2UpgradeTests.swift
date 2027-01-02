@@ -4478,6 +4478,21 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(evOut[0].direction, -1)
         XCTAssertEqual(cols, 3)
 
+        // Underdamped spring must never exceed documented 1.0 ± maxElasticScale bound
+        var underdamped = ElasticMagnification(maxElasticScale: 0.03, stepThreshold: 0.5, stiffness: 420, damping: 4.0)
+        var udCols = 3
+        _ = underdamped.handlePinch(magnificationDelta: 3.5, began: true, ended: false, onStep: { dir in
+            let next = udCols - dir
+            guard next >= 2 && next <= 10 else { return false }
+            udCols = next
+            return true
+        })
+        for _ in 0..<120 {
+            _ = underdamped.step(dt: 1.0 / 120.0)
+            XCTAssertLessThanOrEqual(underdamped.scale, 1.03 + 1e-6, "Scale must stay strictly within 1.0 + maxElasticScale even when underdamped")
+            XCTAssertGreaterThanOrEqual(underdamped.scale, 0.97 - 1e-6, "Scale must stay strictly within 1.0 - maxElasticScale even when underdamped")
+        }
+
         // 3. Reduce Motion suppresses elastic scale while preserving discrete stepping
         var rm = ElasticMagnification()
         var rmCols = 4
@@ -4515,6 +4530,25 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(hit.bodyScale, activeMag.scale, accuracy: 1e-4, "HitRegion must carry matching rigid-body scale")
         XCTAssertEqual(hit.bodyPivotPt.x, bounds.midX, accuracy: 1e-3)
         XCTAssertEqual(hit.bodyPivotPt.y, bounds.midY, accuracy: 1e-3)
+
+        // 5. Gallery pinch density step clears stale video hover (0 Hz idle) & Command Palette blocks/resets pinch
+        let gridLab = CollectionGridLab()
+        gridLab.handleHover(id: "col_4", pointerPt: CGPoint(x: 200, y: 200))
+        XCTAssertTrue(gridLab.hasActiveVideo, "Hovering video card col_4 should activate video playback")
+        gridLab.handlePinch(magnificationDelta: 0.7, phase: .began, pointerPt: CGPoint(x: 200, y: 200))
+        XCTAssertFalse(gridLab.hasActiveVideo, "Density step reflow must clear stale video hover so display link can return to 0 Hz idle")
+
+        let showcaseCtrl = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
+        showcaseCtrl.activeTab = .collectionGrid
+        showcaseCtrl.lab6Grid.viewMode = .gallery
+        showcaseCtrl.handlePinch(magnificationDelta: 0.25, phase: .began, timestamp: 1.0)
+        XCTAssertTrue(showcaseCtrl.lab6Grid.magnification.isTracking)
+        showcaseCtrl.openCommandPalette()
+        XCTAssertFalse(showcaseCtrl.lab6Grid.magnification.isActive, "Opening command palette must reset active gallery magnification")
+        let sizeBeforeModalPinch = showcaseCtrl.lab6Grid.thumbnailSizeNorm
+        showcaseCtrl.handlePinch(magnificationDelta: 0.8, phase: .began, timestamp: 2.0)
+        XCTAssertFalse(showcaseCtrl.lab6Grid.magnification.isActive, "Command palette modal must suppress underlying gallery pinch")
+        XCTAssertEqual(showcaseCtrl.lab6Grid.thumbnailSizeNorm, sizeBeforeModalPinch, accuracy: 1e-6)
     }
 }
 

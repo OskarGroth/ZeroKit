@@ -621,7 +621,7 @@ public final class CollectionGridLab {
                 }
             }
 
-            if screenRect.maxY > cardHitClip.minY {
+            if screenRect.maxY > effectiveCardHitClip.minY {
                 ctx.registerHit(HitRegion(
                     id: item.id,
                     rectPt: screenRect,
@@ -848,8 +848,13 @@ public final class CollectionGridLab {
                 return true
             }
         )
-        if steps.contains(where: { $0.didStep && $0.shouldTriggerHaptic }) {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+        if steps.contains(where: { $0.didStep }) {
+            // Reflow moves cards out from under a stationary trackpad pointer; drop stale hover
+            // so a previously hovered live-video card cannot keep the display link pinned at 30 Hz.
+            handleHover(id: nil, pointerPt: nil)
+            if steps.contains(where: { $0.didStep && $0.shouldTriggerHaptic }) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+            }
         }
     }
 

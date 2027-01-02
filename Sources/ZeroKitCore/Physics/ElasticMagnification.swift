@@ -52,10 +52,12 @@ public struct ElasticMagnification: Equatable, Sendable {
     private static let maxClampedRemainder: Float = 100.0
     private static let defaultSettleEpsilon: Float = 0.00025
 
-    /// Current visual scale factor (`1.0` at rest; smoothly bounded within `1.0 ± maxElasticScale`).
+    /// Current visual scale factor (`1.0` at rest; strictly bounded within `1.0 ± maxElasticScale`).
     public var scale: Float {
+        let safeMax = maxElasticScale.isFinite ? max(0.0, min(0.25, maxElasticScale)) : 0.03
         let s = spring.position
-        return s.isFinite ? max(0.5, min(1.5, s)) : 1.0
+        guard s.isFinite else { return 1.0 }
+        return max(1.0 - safeMax, min(1.0 + safeMax, s))
     }
 
     /// `true` while the visual scale differs meaningfully from `1.0` (guards zero-cost render fast path).
@@ -138,10 +140,11 @@ public struct ElasticMagnification: Equatable, Sendable {
             isTracking = false
             isSpringReboundingDuringGesture = false
             remainder = 0
-            if reduceMotion || !wasTracking && abs(spring.position - 1.0) <= spring.epsilon {
+            let clampedCurrent = scale
+            if reduceMotion || (!wasTracking && abs(clampedCurrent - 1.0) <= spring.epsilon) {
                 spring.snap(to: 1.0)
             } else {
-                spring.velocityD = 0
+                spring.snap(to: clampedCurrent)
                 spring.animate(to: 1.0)
             }
             return []
@@ -178,8 +181,9 @@ public struct ElasticMagnification: Equatable, Sendable {
         } else if !events.isEmpty {
             // Smoothly spring-settle from the pre-step elastic peak to the post-step preview
             // instead of popping in a single frame while fingers remain on the trackpad.
-            if abs(spring.position - previewScale) > max(spring.epsilon * 3.0, 0.0008) {
-                spring.velocityD = 0
+            let clampedCurrent = scale
+            if abs(clampedCurrent - previewScale) > max(spring.epsilon * 3.0, 0.0008) {
+                spring.snap(to: clampedCurrent)
                 spring.animate(to: previewScale)
                 isSpringReboundingDuringGesture = true
             } else {

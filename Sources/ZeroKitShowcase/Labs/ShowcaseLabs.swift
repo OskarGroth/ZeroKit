@@ -5310,6 +5310,7 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {
+        guard !showCommandPalette else { return }
         if activeTab == .infiniteCanvas {
             lab14Canvas.handlePinch(magnificationDelta: magnificationDelta, pointerPt: canvasView?.pointerPt)
             return
@@ -5740,6 +5741,7 @@ public final class ShowcaseController: ZeroKitPageController {
     public func openCommandPalette() {
         guard !showCommandPalette else { return }
         lab7Motion.cancelActiveSwipeGesture()
+        lab6Grid.magnification.reset()
         unmarkOutgoingTextEditors()
         if focusedEditorID != "cmd_palette_input" {
             savedEditorIDBeforePalette = focusedEditorID
