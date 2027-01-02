@@ -575,7 +575,7 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         }
     }
 
-    func testMetalReflectionABIDetectionLegacyV1ChunkingAndStrictCompilableRejections() throws {
+    func testMetalReflectionABIDetectionV2OnlyAndStrictCompilableRejections() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
 
         func assertReflectionRejection(
@@ -1512,10 +1512,14 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         XCTAssertTrue(mainSwift.contains("NSStatusBar"))
 
         let tagDir = tmpDir.appendingPathComponent("MyTagApp", isDirectory: true)
-        let initTag = try runCLI(["init", "MyTagApp", tagDir.path, "--block", "settings", "--remote", "--ref", "v2.1.0"])
-        XCTAssertEqual(initTag.status, 0, "zerokit init --remote --ref v2.1.0 failed: \(initTag.stderr)")
+        let initTag = try runCLI(["init", "MyTagApp", tagDir.path, "--block", "settings", "--remote", "--ref", "v3.0.0"])
+        XCTAssertEqual(initTag.status, 0, "zerokit init --remote --ref v3.0.0 failed: \(initTag.stderr)")
         let tagPkg = try String(contentsOf: tagDir.appendingPathComponent("Package.swift"), encoding: .utf8)
-        XCTAssertTrue(tagPkg.contains("2.1.0"), "Expected semver 2.1.0 in Package.swift:\n\(tagPkg)")
+        XCTAssertTrue(tagPkg.contains("3.0.0"), "Expected semver 3.0.0 in Package.swift:\n\(tagPkg)")
+        let v2Dir = tmpDir.appendingPathComponent("OldV21", isDirectory: true)
+        let initV21 = try runCLI(["init", "OldV21", v2Dir.path, "--block", "settings", "--remote", "--ref", "v2.1.0"])
+        XCTAssertNotEqual(initV21.status, 0, "v3.0 CLI must reject incompatible v2.1.0 remote ref before writing files")
+        XCTAssertFalse(fm.fileExists(atPath: v2Dir.path), "Rejected remote ref must not create destination directory")
         let initOldRef = try runCLI(["init", "MyOldApp", tmpDir.appendingPathComponent("Old").path, "--block", "settings", "--remote", "--ref", "v2.0.1"])
         XCTAssertNotEqual(initOldRef.status, 0)
 

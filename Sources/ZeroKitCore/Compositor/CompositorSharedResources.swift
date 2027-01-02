@@ -328,11 +328,10 @@ public struct ShaderLibraryOverride: Sendable {
     public let precompiledDataProvider: @Sendable (UInt64) -> DispatchData?
     public let cardVertexFunction: String
     public let cardFragmentFunction: String
-    /// Optional explicit card shader ABI version override:
-    /// - `nil` (default): automatically detected from compiled Metal pipeline reflection (works for built-in,
-    ///   extended built-in shaders, and genuine legacy v1 overrides without fragile source heuristics).
-    /// - `1`: legacy single-texture 176-byte `TexturedQuadInstanceGPU` (`rgba` at 0, `videoY` at 1, `videoCbCr` at 2).
+    /// Optional explicit textured-quad shader ABI version assertion (v2 only in ZeroKit 3.0+):
+    /// - `nil` (default): automatically validated via Metal pipeline reflection against the v2 ABI.
     /// - `2`: 8-slot multi-texture 192-byte `TexturedQuadInstanceGPU` (`rgba[0..7]` at 0..7, `videoY` at 8, `videoCbCr` at 9).
+    /// Legacy v1 (single-texture 176-byte) overrides are rejected; migrate overrides to `TexturedQuadInstance` / `TexturedQuadVertexOut` v2.
     public let cardShaderInterfaceVersion: Int?
 
     public init(

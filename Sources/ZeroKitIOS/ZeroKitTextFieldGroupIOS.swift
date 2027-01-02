@@ -34,15 +34,16 @@ public final class ZeroKitIOSTextFieldGroupDelegate: ZeroKitIOSMarkedTextInputDe
         return ok
     }
 
-    /// Refreshes UIKit's `UITextInputTraits` when switching between fields with different
-    /// `isSecure`, `keyboardKind`, or `returnKeyKind`.
+    /// Refreshes UIKit's `UITextInputTraits` and `inputView` when entering, switching, or leaving fields
+    /// (including `isSecure`, `keyboardKind`, or `returnKeyKind` transitions).
     public func syncTraitsIfNeeded() {
         let cur = group.focusedFieldID
         guard cur != lastTraitFieldID else { return }
         lastTraitFieldID = cur
-        if cur != nil {
-            canvasView?.refreshTextInputTraits()
+        if cur != nil, let cv = canvasView, !cv.isFirstResponder {
+            _ = cv.becomeFirstResponder()
         }
+        canvasView?.refreshTextInputTraits()
     }
 
     // MARK: - ZeroKitIOSTextInputDelegate

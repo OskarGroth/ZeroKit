@@ -1370,14 +1370,7 @@ public final class Compositor {
                 let bytes = !pass.extensionBytes.isEmpty
                     ? pass.extensionBytes
                     : (resources.hasShaderOverride ? [UInt8](repeating: 0, count: 64) : [])
-                if !bytes.isEmpty {
-                    bytes.withUnsafeBytes { raw in
-                        if let base = raw.baseAddress {
-                            enc.setVertexBytes(base, length: raw.count, index: 3)
-                            enc.setFragmentBytes(base, length: raw.count, index: 3)
-                        }
-                    }
-                }
+                bindUniformBytes(bytes, on: enc, vertexIndex: 3, fragmentIndex: 3)
                 for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
                     let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
                     enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
@@ -1392,14 +1385,7 @@ public final class Compositor {
                 let bytes = !pass.extensionBytes.isEmpty
                     ? pass.extensionBytes
                     : (resources.hasShaderOverride ? [UInt8](repeating: 0, count: 64) : [])
-                if !bytes.isEmpty {
-                    bytes.withUnsafeBytes { raw in
-                        if let base = raw.baseAddress {
-                            enc.setVertexBytes(base, length: raw.count, index: 3)
-                            enc.setFragmentBytes(base, length: raw.count, index: 3)
-                        }
-                    }
-                }
+                bindUniformBytes(bytes, on: enc, vertexIndex: 3, fragmentIndex: 3)
                 for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
                     let targetVib: GlyphVibrancy = pass.vibrancy ?? batch.vibrancy
                     if activeVibrancy != targetVib {
@@ -1417,6 +1403,29 @@ public final class Compositor {
         }
         enc.endEncoding()
         return draws
+    }
+
+    /// Binds arbitrary-sized uniform bytes to vertex and/or fragment buffer indices,
+    /// using inline `set*Bytes` up to Metal's 4,096-byte limit and a `.storageModeShared` `MTLBuffer`
+    /// above 4,096 bytes so oversized payloads never violate Metal API validation.
+    @inline(__always)
+    private func bindUniformBytes(
+        _ bytes: [UInt8],
+        on enc: MTLRenderCommandEncoder,
+        vertexIndex: Int? = nil,
+        fragmentIndex: Int? = nil
+    ) {
+        guard !bytes.isEmpty else { return }
+        bytes.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            if raw.count <= 4096 {
+                if let vi = vertexIndex { enc.setVertexBytes(base, length: raw.count, index: vi) }
+                if let fi = fragmentIndex { enc.setFragmentBytes(base, length: raw.count, index: fi) }
+            } else if let buf = device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared) {
+                if let vi = vertexIndex { enc.setVertexBuffer(buf, offset: 0, index: vi) }
+                if let fi = fragmentIndex { enc.setFragmentBuffer(buf, offset: 0, index: fi) }
+            }
+        }
     }
 
     // MARK: - Core Multi-Pass Frame Graph
@@ -1641,36 +1650,34 @@ public final class Compositor {
             onSceneReady(cmdBuf, sTex, SIMD2<Int>(pxW, pxH))
         }
 
-        // Pass 1: Apple QuartzCore variable_blur mip pyramid (skipped when offscreen sceneTex is only needed for strip capture)
-        var activeGlassMip: MTLTexture
+        // Pass 1: Apple QuartzCore variable_blur mip pyramid (skipped when offscreen sceneTex is only needed for strip capture or sharp-only consumers)
+        let extMapping: (uvOrigin: SIMD2<Float>, uvScale: SIMD2<Float>, srcMaxUV: SIMD2<Float>, copyOffset: Float)? = {
+            guard let ext = scene.externalGlassBackdropTexture else { return nil }
+            let extW = max(1.0, Float(ext.width))
+            let extH = max(1.0, Float(ext.height))
+            let uvOrigin = SIMD2<Float>(scene.externalGlassBackdropOffsetPx.x / extW, scene.externalGlassBackdropOffsetPx.y / extH)
+            // `uiSurfaceVertex` multiplies `screenUV * uvScale`, so the active viewport sits in `[0..uvScale]` of `gMip`.
+            // Incorporating the publisher-to-consumer scale ratio ensures 1× captures of 2× publishers (or vice versa)
+            // advance across the exact corresponding publisher region and expand the mip-0 box filter footprint accordingly.
+            let scaleRatio: Float = (scene.externalGlassBackdropScale > 0.01 && scene.scale > 0.01)
+                ? (scene.externalGlassBackdropScale / scene.scale)
+                : 1.0
+            let mappedUVScale = SIMD2<Float>((Float(sTex.width) * scaleRatio) / extW, (Float(sTex.height) * scaleRatio) / extH)
+            let copyOffset = max(0.5, min(4.0, scaleRatio))
+            let validW = scene.externalGlassBackdropSizePx.x > 0 ? scene.externalGlassBackdropSizePx.x : extW
+            let validH = scene.externalGlassBackdropSizePx.y > 0 ? scene.externalGlassBackdropSizePx.y : extH
+            let srcMaxUV = SIMD2<Float>(min(1.0, validW / extW), min(1.0, validH / extH))
+            return (uvOrigin, mappedUVScale, srcMaxUV, copyOffset)
+        }()
+
+        var activeGlassMip: MTLTexture = resources.fallbackTexture
         var activeSceneTex: MTLTexture = sTex
         if scene.needsBlurPyramid {
             let glassSrcTex = scene.externalGlassBackdropTexture ?? sTex
-            let glassUVOrigin: SIMD2<Float>
-            let glassUVScale: SIMD2<Float>
-            let glassSrcMaxUV: SIMD2<Float>
-            let glassCopyOffset: Float
-            if let ext = scene.externalGlassBackdropTexture {
-                let extW = max(1.0, Float(ext.width))
-                let extH = max(1.0, Float(ext.height))
-                glassUVOrigin = SIMD2<Float>(scene.externalGlassBackdropOffsetPx.x / extW, scene.externalGlassBackdropOffsetPx.y / extH)
-                // `uiSurfaceVertex` multiplies `screenUV * uvScale`, so the active viewport sits in `[0..uvScale]` of `gMip`.
-                // Incorporating the publisher-to-consumer scale ratio ensures 1× captures of 2× publishers (or vice versa)
-                // advance across the exact corresponding publisher region and expand the mip-0 box filter footprint accordingly.
-                let scaleRatio: Float = (scene.externalGlassBackdropScale > 0.01 && scene.scale > 0.01)
-                    ? (scene.externalGlassBackdropScale / scene.scale)
-                    : 1.0
-                glassUVScale = SIMD2<Float>((Float(sTex.width) * scaleRatio) / extW, (Float(sTex.height) * scaleRatio) / extH)
-                glassCopyOffset = max(0.5, min(4.0, scaleRatio))
-                let validW = scene.externalGlassBackdropSizePx.x > 0 ? scene.externalGlassBackdropSizePx.x : extW
-                let validH = scene.externalGlassBackdropSizePx.y > 0 ? scene.externalGlassBackdropSizePx.y : extH
-                glassSrcMaxUV = SIMD2<Float>(min(1.0, validW / extW), min(1.0, validH / extH))
-            } else {
-                glassUVOrigin = .zero
-                glassUVScale = SIMD2<Float>(1.0, 1.0)
-                glassSrcMaxUV = uvScale
-                glassCopyOffset = 1.0
-            }
+            let glassUVOrigin = extMapping?.uvOrigin ?? .zero
+            let glassUVScale = extMapping?.uvScale ?? SIMD2<Float>(1.0, 1.0)
+            let glassSrcMaxUV = extMapping?.srcMaxUV ?? uvScale
+            let glassCopyOffset = extMapping?.copyOffset ?? 1.0
             let pyramid = encodeAppleBlurPyramid(
                 cmdBuf: cmdBuf,
                 sceneTex: glassSrcTex,
@@ -1686,60 +1693,58 @@ public final class Compositor {
             drawCalls += pyramid.draws
             if pyramid.valid { blurPyramidPasses += 1 }
             activeGlassMip = pyramid.valid ? gMip : resources.fallbackTexture
+        }
 
-            // Pass 1b (external backdrop + sharp `sceneTex` consumer): populate a canvas-aligned
-            // full-res copy of the overlapping external backdrop region so Modes 4/7/10/12
-            // (`ClearControlLens`, low-blur `SurfaceMaterial`, crystal `LiquidField`)
-            // sample the external backdrop cleanly regardless of pixel format, offset, or fallback RGB.
-            if let ext = scene.externalGlassBackdropTexture,
-               scene.needsSharpSceneTexture,
-               let copyPSO = resources.appleBlurCopyPipeline(for: sceneFmt) {
-                let extScene: MTLTexture?
-                if let existing = externalSceneTex,
-                   existing.width == sTex.width,
-                   existing.height == sTex.height,
-                   existing.pixelFormat == sceneFmt {
-                    extScene = existing
-                } else {
-                    let extDesc = MTLTextureDescriptor.texture2DDescriptor(
-                        pixelFormat: sceneFmt,
-                        width: sTex.width,
-                        height: sTex.height,
-                        mipmapped: false
+        // Pass 1b (external backdrop + sharp `sceneTex` consumer): runs independently of `needsBlurPyramid`
+        // so sharp-only custom quads as well as ClearGlassLens / low-blur SurfaceMaterial / crystal LiquidField
+        // always receive a canvas-aligned full-res copy of the overlapping external backdrop region.
+        if let ext = scene.externalGlassBackdropTexture,
+           let extMap = extMapping,
+           scene.needsSharpSceneTexture,
+           let copyPSO = resources.appleBlurCopyPipeline(for: sceneFmt) {
+            let extScene: MTLTexture?
+            if let existing = externalSceneTex,
+               existing.width == sTex.width,
+               existing.height == sTex.height,
+               existing.pixelFormat == sceneFmt {
+                extScene = existing
+            } else {
+                let extDesc = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: sceneFmt,
+                    width: sTex.width,
+                    height: sTex.height,
+                    mipmapped: false
+                )
+                extDesc.usage = [.renderTarget, .shaderRead]
+                extDesc.storageMode = .private
+                let created = device.makeTexture(descriptor: extDesc)
+                externalSceneTex = created
+                extScene = created
+            }
+            if let dstExtScene = extScene {
+                let copyDesc = MTLRenderPassDescriptor()
+                copyDesc.colorAttachments[0].texture = dstExtScene
+                copyDesc.colorAttachments[0].loadAction = .dontCare
+                copyDesc.colorAttachments[0].storeAction = .store
+                if let copyEnc = cmdBuf.makeRenderCommandEncoder(descriptor: copyDesc) {
+                    copyEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(sTex.width), height: Double(sTex.height), znear: 0, zfar: 1))
+                    copyEnc.setRenderPipelineState(copyPSO)
+                    var u = BlurUniformsGPU(
+                        texelSize: SIMD2<Float>(1.0 / Float(ext.width), 1.0 / Float(ext.height)),
+                        maxUV: extMap.srcMaxUV,
+                        offset: 0.0,
+                        uvOrigin: extMap.uvOrigin,
+                        uvScale: extMap.uvScale,
+                        opaqueBgRGB: scene.externalGlassBackdropOpaqueFallbackRGB
                     )
-                    extDesc.usage = [.renderTarget, .shaderRead]
-                    extDesc.storageMode = .private
-                    let created = device.makeTexture(descriptor: extDesc)
-                    externalSceneTex = created
-                    extScene = created
-                }
-                if let dstExtScene = extScene {
-                    let copyDesc = MTLRenderPassDescriptor()
-                    copyDesc.colorAttachments[0].texture = dstExtScene
-                    copyDesc.colorAttachments[0].loadAction = .dontCare
-                    copyDesc.colorAttachments[0].storeAction = .store
-                    if let copyEnc = cmdBuf.makeRenderCommandEncoder(descriptor: copyDesc) {
-                        copyEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(sTex.width), height: Double(sTex.height), znear: 0, zfar: 1))
-                        copyEnc.setRenderPipelineState(copyPSO)
-                        var u = BlurUniformsGPU(
-                            texelSize: SIMD2<Float>(1.0 / Float(ext.width), 1.0 / Float(ext.height)),
-                            maxUV: glassSrcMaxUV,
-                            offset: 0.0,
-                            uvOrigin: glassUVOrigin,
-                            uvScale: glassUVScale,
-                            opaqueBgRGB: scene.externalGlassBackdropOpaqueFallbackRGB
-                        )
-                        copyEnc.setFragmentBytes(&u, length: MemoryLayout<BlurUniformsGPU>.stride, index: 0)
-                        copyEnc.setFragmentTexture(ext, index: 0)
-                        copyEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                        copyEnc.endEncoding()
-                        drawCalls += 1
-                        activeSceneTex = dstExtScene
-                    }
+                    copyEnc.setFragmentBytes(&u, length: MemoryLayout<BlurUniformsGPU>.stride, index: 0)
+                    copyEnc.setFragmentTexture(ext, index: 0)
+                    copyEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                    copyEnc.endEncoding()
+                    drawCalls += 1
+                    activeSceneTex = dstExtScene
                 }
             }
-        } else {
-            activeGlassMip = resources.fallbackTexture
         }
 
         @inline(__always)
@@ -1850,8 +1855,12 @@ public final class Compositor {
 
         @inline(__always)
         func layerHasUpperGlass(_ layerIdx: Int) -> Bool {
-            guard layerIdx < scene.layerUI.count else { return false }
-            return !scene.layerUI[layerIdx].isEmpty
+            if layerIdx < scene.layerUI.count && !scene.layerUI[layerIdx].isEmpty { return true }
+            if layerIdx < scene.layerQuads.count
+                && scene.layerQuads[layerIdx].contains(where: { $0.requestsGlassBackdrop || $0.requestsSharpSceneTexture }) {
+                return true
+            }
+            return false
         }
 
         // Pass 1.25 (`.afterGlassChrome` only): Bake Layer 3 (`.glassChrome`) into `sTex` (sampling the
@@ -2204,12 +2213,7 @@ public final class Compositor {
             return nil
         }()
         if let extBytes {
-            extBytes.withUnsafeBytes { raw in
-                if let base = raw.baseAddress {
-                    enc.setVertexBytes(base, length: raw.count, index: 3)
-                    enc.setFragmentBytes(base, length: raw.count, index: 3)
-                }
-            }
+            bindUniformBytes(extBytes, on: enc, vertexIndex: 3, fragmentIndex: 3)
         }
 
         // 1. UI Surfaces helper (dispatches focused low-register PSOs: solid, calibrated liquid glass, and general UI)
@@ -2355,11 +2359,7 @@ public final class Compositor {
                         enc.setFragmentTexture(glassMipTex, index: 10)
                         enc.setFragmentTexture(sceneTex, index: 11)
                         if let uBytes = first.fragmentUniforms, !uBytes.isEmpty {
-                            uBytes.withUnsafeBytes { raw in
-                                if let base = raw.baseAddress {
-                                    enc.setFragmentBytes(base, length: raw.count, index: 0)
-                                }
-                            }
+                            bindUniformBytes(uBytes, on: enc, fragmentIndex: 0)
                         }
                     }
                     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: j - i)

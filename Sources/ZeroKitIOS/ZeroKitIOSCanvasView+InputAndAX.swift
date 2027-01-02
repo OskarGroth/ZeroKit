@@ -637,10 +637,18 @@ public extension ZeroKitIOSCanvasView {
 public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
     public let sceneController: ZeroKitSceneController
     internal weak var hostView: ZeroKitIOSCanvasView? {
-        didSet { textFieldGroupDelegate?.canvasView = hostView }
+        didSet {
+            textFieldGroupDelegate?.canvasView = hostView
+            syncTextInputFocusIfNeeded()
+        }
     }
     private var activeTouchID: ObjectIdentifier?
     private var textFieldGroupDelegate: ZeroKitIOSTextFieldGroupDelegate?
+    private weak var lastSyncedGroup: TextFieldGroup?
+    private var lastSyncedFieldID: String?
+    private var lastSyncedSecure: Bool = false
+    private var lastSyncedKeyboardKind: TextFieldKeyboardKind = .default
+    private var lastSyncedReturnKeyKind: TextFieldReturnKeyKind = .default
 
     public init(_ sceneController: ZeroKitSceneController) {
         self.sceneController = sceneController
@@ -656,8 +664,50 @@ public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
         return textFieldGroupDelegate
     }
 
+    /// Synchronizes UIKit's first-responder state, software keyboard `inputView`, and `UITextInputTraits`
+    /// whenever the wrapped pure-`ZeroKitCore` `sceneController.textFieldGroup` enters, switches, or leaves focus.
+    public func syncTextInputFocusIfNeeded() {
+        let group = sceneController.textFieldGroup
+        let fid = group?.focusedFieldID
+        let desc = group?.focusedDescriptor
+        let sec = desc?.isSecure ?? false
+        let kb = desc?.keyboardKind ?? .default
+        let rk = desc?.returnKeyKind ?? .default
+
+        let changed = (group !== lastSyncedGroup)
+            || (fid != lastSyncedFieldID)
+            || (sec != lastSyncedSecure)
+            || (kb != lastSyncedKeyboardKind)
+            || (rk != lastSyncedReturnKeyKind)
+        guard changed else { return }
+
+        lastSyncedGroup = group
+        lastSyncedFieldID = fid
+        lastSyncedSecure = sec
+        lastSyncedKeyboardKind = kb
+        lastSyncedReturnKeyKind = rk
+
+        if let group, fid != nil {
+            if textFieldGroupDelegate?.group !== group {
+                textFieldGroupDelegate = ZeroKitIOSTextFieldGroupDelegate(group: group, canvasView: hostView)
+            } else {
+                textFieldGroupDelegate?.canvasView = hostView
+            }
+            if let host = hostView {
+                if !host.isFirstResponder {
+                    _ = host.becomeFirstResponder()
+                }
+                host.refreshTextInputTraits()
+            }
+        } else {
+            hostView?.refreshTextInputTraits()
+        }
+    }
+
     public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
-        sceneController.step(dt: dt, viewportPt: viewportPt, now: now)
+        let anim = sceneController.step(dt: dt, viewportPt: viewportPt, now: now)
+        syncTextInputFocusIfNeeded()
+        return anim
     }
 
     public func buildScene(
@@ -686,30 +736,35 @@ public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
             pointerPt: activeTouchPt ?? hostView?.lastHoverPt
         )
         sceneController.buildScene(ctx: ctx, input: input)
+        syncTextInputFocusIfNeeded()
     }
 
     public func handleTap(id: String, pointPt: CGPoint) {
         sceneController.handleAction(id: id, pointPt: pointPt, modifiers: [], clickCount: 1)
+        syncTextInputFocusIfNeeded()
     }
 
     public func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool {
         guard activeTouchID == nil else { return false }
-        if sceneController.handlePointerDown(pointPt: pointPt, clickCount: 1, modifiers: []) {
+        let handled = sceneController.handlePointerDown(pointPt: pointPt, clickCount: 1, modifiers: [])
+        if handled {
             activeTouchID = id
-            return true
         }
-        return false
+        syncTextInputFocusIfNeeded()
+        return handled
     }
 
     public func handleTouchMoved(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) {
         guard activeTouchID == id else { return }
         sceneController.handlePointerDrag(pointPt: pointPt)
+        syncTextInputFocusIfNeeded()
     }
 
     public func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
         guard activeTouchID == id else { return }
         activeTouchID = nil
         sceneController.handlePointerUp(pointPt: pointPt, cancelled: cancelled)
+        syncTextInputFocusIfNeeded()
     }
 
     public func shouldAllowPinch(at pointPt: CGPoint) -> Bool { true }
@@ -740,7 +795,9 @@ public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
     }
 
     public func handleModalOutsideTap(at pointPt: CGPoint) -> Bool {
-        sceneController.handlePointerDown(pointPt: pointPt, clickCount: 1, modifiers: [])
+        let handled = sceneController.handlePointerDown(pointPt: pointPt, clickCount: 1, modifiers: [])
+        syncTextInputFocusIfNeeded()
+        return handled
     }
 
     public var modalMinZOrder: Int? { sceneController.modalMinZOrder }
@@ -750,7 +807,9 @@ public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
     }
 
     public func handleKeyDown(_ event: KeyEvent) -> Bool {
-        sceneController.handleKeyDown(event)
+        let handled = sceneController.handleKeyDown(event)
+        syncTextInputFocusIfNeeded()
+        return handled
     }
 
     public func handleAccessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {

@@ -71,6 +71,7 @@ public final class RenderContext {
         preFinishHooks.append(hook)
     }
     private var postEmitHooks: [(RenderContext) -> Void] = []
+    private var finalizedHooksGeneration: UInt64 = UInt64.max
     /// Registers a per-frame callback invoked in `finishScene()` AFTER `preFinishHooks` and `onBeforeFinishScene`
     /// (ideal for post-emit geometry transforms such as Showcase Time Machine or Stage3D uniform packing).
     public func registerPostEmitHook(_ hook: @escaping (RenderContext) -> Void) {
@@ -993,14 +994,25 @@ public final class RenderContext {
     }
 
     public func finishScene() -> RenderScene {
-        let preHooks = preFinishHooks
-        for hook in preHooks {
-            hook(self)
-        }
-        onBeforeFinishScene?(self)
-        let postHooks = postEmitHooks
-        for hook in postHooks {
-            hook(self)
+        // Execute per-frame finalization hooks strictly once per `frameGeneration` so repeated or
+        // reentrant `finishScene()` calls within the same frame remain idempotent.
+        if finalizedHooksGeneration != frameGeneration {
+            finalizedHooksGeneration = frameGeneration
+            var preIdx = 0
+            while preIdx < preFinishHooks.count {
+                let hook = preFinishHooks[preIdx]
+                preIdx += 1
+                hook(self)
+            }
+            preFinishHooks.removeAll(keepingCapacity: true)
+            onBeforeFinishScene?(self)
+            var postIdx = 0
+            while postIdx < postEmitHooks.count {
+                let hook = postEmitHooks[postIdx]
+                postIdx += 1
+                hook(self)
+            }
+            postEmitHooks.removeAll(keepingCapacity: true)
         }
         let outLayerUI = layerUI
         let outLayerUIVibrancy = layerUIVibrancy
@@ -1026,22 +1038,26 @@ public final class RenderContext {
         let totalUI = outLayerUI.reduce(0) { $0 + $1.count }
         let totalCardCount = layerQuads.reduce(0) { $0 + $1.count }
         let totalGlyphs = sumPages(layerGlyphs) + sumPages(layerVibrantLighterGlyphs) + sumPages(layerVibrantDarkerGlyphs)
-        // Derive sharp `sceneTex` demand strictly from surviving post-blur instances using each mode's
-        // exact shader sampling threshold (Mode 10 only samples `sceneTex` when `effBlurR < 0.25`,
-        // i.e. `userFrost < 0.125`, avoiding 33–67 MiB allocations for default frosted `0.18` fields).
-        var resolvedNeedsSharpSceneTex = false
-        if externalGlassBackdropTexture != nil {
-            if explicitSharpSceneTextureRequested {
-                resolvedNeedsSharpSceneTex = true
-            } else {
-                outerSharpCheck: for l in RenderLayer.glassChrome.rawValue..<outLayerUI.count {
-                    for inst in outLayerUI[l] {
-                        let mode = inst.params0.z
-                        if (mode > 6.5 && mode < 7.5)
-                            || (mode > 11.5 && inst.params1.x < 2.0) {
-                            resolvedNeedsSharpSceneTex = true
-                            break outerSharpCheck
-                        }
+        // Derive sharp `sceneTex` demand strictly from surviving post-blur instances so collapsed
+        // `withTransform` blocks roll back sharp-texture demand automatically, while sharp-only custom
+        // quads always trigger the offscreen `sTex` (and external sharp copy when an external backdrop is set).
+        var resolvedNeedsSharpSceneTex = explicitSharpSceneTextureRequested
+        if !resolvedNeedsSharpSceneTex {
+            outerQuadSharpCheck: for l in RenderLayer.glassChrome.rawValue..<layerQuads.count {
+                for cmd in layerQuads[l] where cmd.requestsSharpSceneTexture {
+                    resolvedNeedsSharpSceneTex = true
+                    break outerQuadSharpCheck
+                }
+            }
+        }
+        if !resolvedNeedsSharpSceneTex && externalGlassBackdropTexture != nil {
+            outerSharpCheck: for l in RenderLayer.glassChrome.rawValue..<outLayerUI.count {
+                for inst in outLayerUI[l] {
+                    let mode = inst.params0.z
+                    if (mode > 6.5 && mode < 7.5)
+                        || (mode > 11.5 && inst.params1.x < 2.0) {
+                        resolvedNeedsSharpSceneTex = true
+                        break outerSharpCheck
                     }
                 }
             }
@@ -1129,9 +1145,11 @@ public final class RenderContext {
         )
     }
 
-    /// Releases strong references to per-frame card textures, `retainedFrameRefs`, `userPayload`,
+    /// Releases strong references to per-frame quad textures, `retainedFrameRefs`, `userPayload`,
+    /// `frameStorage`, `sceneAttachments`, per-frame finalization hooks, shader extension uniform payloads,
     /// and external backdrop textures after `finishScene()` so aborted or idle frames never pin
-    /// `IOSurface` / `CVMetalTexture` backing objects on `RenderContext`.
+    /// `IOSurface` / `CVMetalTexture` / closure-captured objects on `RenderContext`.
+    /// Persistent `extensionStorage` (e.g. `Theme`) and `beginFrameHooks` are intentionally preserved.
     public func releaseFrameResources() {
         for i in 0..<layerQuads.count {
             layerQuads[i].removeAll(keepingCapacity: true)
@@ -1139,6 +1157,12 @@ public final class RenderContext {
         retainedFrameRefs.removeAll(keepingCapacity: true)
         userPayload = nil
         externalGlassBackdropTexture = nil
+        frameStorage.removeAll(keepingCapacity: true)
+        sceneAttachments.removeAll(keepingCapacity: true)
+        preFinishHooks.removeAll(keepingCapacity: true)
+        postEmitHooks.removeAll(keepingCapacity: true)
+        shaderExtensionUniforms.removeAll(keepingCapacity: true)
+        layerShaderExtensionUniforms.removeAll(keepingCapacity: true)
     }
 
     // MARK: - Registration Helpers
@@ -1557,16 +1581,9 @@ public final class RenderContext {
                     inst.rect.y += composed.dy
                     inst.xform = composed.xform
                     inst.clipRect = transformAndIntersectClipPx(inst.clipRect, composedDx: composed.dx, composedDy: composed.dy)
-                    let cmd = layerQuads[l][i]
-                    layerQuads[l][i] = TexturedQuadDrawCommand(
-                        instance: inst,
-                        rgbaTexture: cmd.rgbaTexture,
-                        videoYTexture: cmd.videoYTexture,
-                        videoCbCrTexture: cmd.videoCbCrTexture,
-                        retainedRefs: cmd.retainedRefs,
-                        customPipeline: cmd.customPipeline,
-                        fragmentUniforms: cmd.fragmentUniforms
-                    )
+                    var cmd = layerQuads[l][i]
+                    cmd.instance = inst
+                    layerQuads[l][i] = cmd
                 }
             }
             func transformGlyphPages(_ pages: inout [[GlyphInstanceGPU]], starts: [Int]) {
@@ -2243,9 +2260,6 @@ public final class RenderContext {
         if requestsGlassBackdrop {
             guard appendClippedGlassBandPx(pxRect, clipPx: clipPx) else { return }
         }
-        if requestsSharpSceneTexture {
-            explicitSharpSceneTextureRequested = true
-        }
         var p0 = params0
         p0.w = effOpacity
         let inst = TexturedQuadInstanceGPU(
@@ -2267,9 +2281,14 @@ public final class RenderContext {
             videoCbCrTexture: videoCbCrTexture,
             retainedRefs: retainedRefs,
             customPipeline: pipeline,
-            fragmentUniforms: fragmentUniforms
+            fragmentUniforms: fragmentUniforms,
+            requestsGlassBackdrop: requestsGlassBackdrop,
+            requestsSharpSceneTexture: requestsSharpSceneTexture
         )
-        layerQuads[resolvedLayer(layer, defaultLayer: .cards).rawValue].append(cmd)
+        let targetLayer = (requestsGlassBackdrop || requestsSharpSceneTexture)
+            ? resolvedPostBlurLayer(layer)
+            : resolvedLayer(layer, defaultLayer: .cards)
+        layerQuads[targetLayer.rawValue].append(cmd)
     }
 
     /// Draws a zero-copy biplanar Display P3 YCbCr (`420v`) video quad directly inside the UI scene graph.

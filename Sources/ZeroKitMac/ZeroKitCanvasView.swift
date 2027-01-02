@@ -19,19 +19,6 @@ private final class WeakDisplayLinkProxy: NSObject {
 /// - **Native `NSTextInputClient`** (full macOS CJK IME, dead keys, dictation, emoji picker, Edit menu)
 /// - **Strictly lazy `NSAccessibility`** projection (zero allocations when VoiceOver is off)
 /// - **Unified H/V trackpad scroll axis disambiguation** + **trackpad pinch gestures**
-/// Optional AppKit file/pasteboard drag-and-drop delegate on `ZeroKitCanvasView` so apps can accept Finder
-/// drags without wrapping `ZeroKitCanvasView` in a custom `NSView`. All coordinates are top-left ZeroKit points.
-@MainActor
-public protocol ZeroKitFileDropDelegate: AnyObject {
-    func canvasView(_ canvasView: ZeroKitCanvasView, dragUpdated urls: [URL], strings: [String], at pointPt: CGPoint) -> NSDragOperation
-    func canvasViewDragExited(_ canvasView: ZeroKitCanvasView)
-    func canvasView(_ canvasView: ZeroKitCanvasView, performDrop urls: [URL], strings: [String], at pointPt: CGPoint) -> Bool
-}
-
-public extension ZeroKitFileDropDelegate {
-    func canvasViewDragExited(_ canvasView: ZeroKitCanvasView) {}
-}
-
 @MainActor
 public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient, NSMenuItemValidation {
     public let compositor: Compositor
@@ -919,10 +906,19 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return SIMD4<Float>(Float(r), Float(g), Float(b), 1.0)
     }
 
-    /// Additional pasteboard drag types registered on this canvas view (merged with `controller?.acceptedDragTypes`;
-    /// defaults to `[.fileURL]` automatically when `fileDropDelegate != nil` and both arrays are empty).
+    /// Additional pasteboard drag types registered on this canvas view (merged with `controller?.acceptedDragTypes`
+    /// for both AppKit registration and `NSDraggingDestination` dispatch to `controller`).
     public var acceptedDropTypes: [NSPasteboard.PasteboardType] = [] {
         didSet { refreshDraggedTypes() }
+    }
+
+    /// Unified effective drag-and-drop pasteboard types combining `controller?.acceptedDragTypes` and `acceptedDropTypes`.
+    internal var effectiveAcceptedDragTypes: [NSPasteboard.PasteboardType] {
+        var merged: [NSPasteboard.PasteboardType] = controller?.acceptedDragTypes ?? []
+        for t in acceptedDropTypes where !merged.contains(t) {
+            merged.append(t)
+        }
+        return merged
     }
 
     // Outbound cross-app drag session state (`NSDraggingSource`)
@@ -937,10 +933,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     /// Re-registers accepted drag-and-drop pasteboard types from `controller.acceptedDragTypes` and `acceptedDropTypes`.
     public func refreshDraggedTypes() {
         unregisterDraggedTypes()
-        var merged: [NSPasteboard.PasteboardType] = controller?.acceptedDragTypes ?? []
-        for t in acceptedDropTypes where !merged.contains(t) {
-            merged.append(t)
-        }
+        let merged = effectiveAcceptedDragTypes
         if !merged.isEmpty {
             registerForDraggedTypes(merged)
         }

@@ -843,7 +843,7 @@ extension ZeroKitCanvasView {
     }
 
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard let controller, !controller.acceptedDragTypes.isEmpty else { return [] }
+        guard let controller, !effectiveAcceptedDragTypes.isEmpty else { return [] }
         let payload = extractDragPayload(from: sender)
         let op = controller.handleDragUpdated(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
         requestRender(immediateWake: true)
@@ -851,7 +851,7 @@ extension ZeroKitCanvasView {
     }
 
     public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard let controller, !controller.acceptedDragTypes.isEmpty else { return [] }
+        guard let controller, !effectiveAcceptedDragTypes.isEmpty else { return [] }
         let payload = extractDragPayload(from: sender)
         let op = controller.handleDragUpdated(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
         requestRender()
@@ -864,7 +864,7 @@ extension ZeroKitCanvasView {
     }
 
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let controller, !controller.acceptedDragTypes.isEmpty else { return false }
+        guard let controller, !effectiveAcceptedDragTypes.isEmpty else { return false }
         let payload = extractDragPayload(from: sender)
         let ok = controller.handlePerformDrop(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
         requestRender(immediateWake: true)

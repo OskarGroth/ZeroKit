@@ -237,9 +237,9 @@ final class ZeroKitTests: XCTestCase {
     }
 
     // 1b3. Registry-driven isolated standalone compiler matrix: EVERY Component (14) + Block (18)
-    //      must typecheck against ZeroKitCore ALONE (with ZeroKitUI absent from -I) in BOTH Swift 5 & Swift 6.
+    //      must typecheck against ZeroKitCore + ZeroKitUI in BOTH Swift 5 & Swift 6.
     @MainActor
-    func testCopyAndOwnBlueprintsCompileStandaloneAgainstZeroKitCore() throws {
+    func testCopyAndOwnBlueprintsCompileStandaloneAgainstCoreAndUI() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -306,11 +306,11 @@ final class ZeroKitTests: XCTestCase {
             XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(entryURL.lastPathComponent) must not embed Showcase lab IDs")
             XCTAssertFalse(content.contains("ctx.button("), "\(entryURL.lastPathComponent) must not rely on ZeroKitUI UIPrimitives.button")
             if entryURL.path.contains("/Components/Chrome/") || entryURL.path.contains("/Components/Controls/") {
-                XCTAssertFalse(content.contains("import ZeroKitUI"), "\(entryURL.lastPathComponent) must remain pure ZeroKitCore standalone")
+                XCTAssertFalse(content.contains("import ZeroKitUI"), "\(entryURL.lastPathComponent) must not self-import ZeroKitUI in-tree")
             }
         }
 
-        // Build an isolated ZeroKitCore-only module search directory (ZeroKitUI.swiftmodule is strictly absent!)
+        // Build an isolated ZeroKitCore + ZeroKitUI module search directory.
         // SwiftBuild (Xcode 27) places `.swiftmodule` directly in `productsDir`, whereas classic SwiftPM (Xcode 26)
         // places them inside `productsDir/Modules/`.
         let bundleURL = Bundle(for: ZeroKitTests.self).bundleURL
@@ -414,10 +414,11 @@ final class ZeroKitTests: XCTestCase {
             }
         }
         queue.waitUntilAllOperationsAreFinished()
-        XCTAssertTrue(failures.isEmpty, "Standalone ZeroKitCore-only compilation failures (\(failures.count)/\(jobs.count)):\n" + failures.joined(separator: "\n---\n"))
+        XCTAssertTrue(failures.isEmpty, "Standalone ZeroKitCore+ZeroKitUI compilation failures (\(failures.count)/\(jobs.count)):\n" + failures.joined(separator: "\n---\n"))
 
         // Also verify the documented README scaffold command (`--block material-studio --theme apple --platform both`)
-        // emits ButtonAtom.swift and compiles cleanly against ZeroKitCore alone in both Swift 5 and Swift 6!
+        // emits ButtonAtom.swift and compiles BOTH `MyStudioCore` AND the macOS `MyStudio` executable host cleanly
+        // (guarding against `MyStudioCore.ButtonAtom` vs `ZeroKitUI.ButtonAtom` ambiguity) in Swift 5 and Swift 6!
         let cliBin = productsDir.appendingPathComponent("zerokit")
         if fm.isExecutableFile(atPath: cliBin.path) {
             let scaffoldDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -451,6 +452,54 @@ final class ZeroKitTests: XCTestCase {
                 let (st, err) = runTypecheck(scaffoldCoreFiles, ver)
                 XCTAssertEqual(st, 0, "Scaffolded MyStudioCore failed Swift \(ver) standalone compile:\n\(err)")
             }
+
+            // Emit MyStudioCore.swiftmodule and typecheck the generated macOS host target (`Sources/MyStudio`)
+            // against ZeroKitCore + ZeroKitUI + ZeroKitMac + ZeroKitAutomation + MyStudioCore to catch cross-module ambiguities!
+            let hostModDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+                .appendingPathComponent("zerokit-host-mods-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: hostModDir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: hostModDir) }
+            for item in try fm.contentsOfDirectory(at: moduleSearchDir, includingPropertiesForKeys: nil) {
+                let name = item.lastPathComponent
+                if (name.hasPrefix("ZeroKitCore.") || name.hasPrefix("ZeroKitUI.") || name.hasPrefix("ZeroKitMac.") || name.hasPrefix("ZeroKitAutomation."))
+                    && !name.hasSuffix(".o") && !name.hasSuffix(".a") {
+                    try fm.createSymbolicLink(at: hostModDir.appendingPathComponent(name), withDestinationURL: item)
+                }
+            }
+            let emitCore = Process()
+            emitCore.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            emitCore.arguments = [
+                "swiftc", "-emit-module", "-module-name", "MyStudioCore",
+                "-swift-version", "6", "-I", hostModDir.path,
+                "-emit-module-path", hostModDir.appendingPathComponent("MyStudioCore.swiftmodule").path
+            ] + scaffoldCoreFiles
+            let emitPipe = Pipe()
+            emitCore.standardError = emitPipe
+            try emitCore.run()
+            let emitErr = String(data: emitPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            emitCore.waitUntilExit()
+            XCTAssertEqual(emitCore.terminationStatus, 0, "Failed to emit MyStudioCore.swiftmodule:\n\(emitErr)")
+
+            let macHostDir = scaffoldDir.appendingPathComponent("Sources/MyStudio")
+            var macHostFiles: [String] = []
+            if let enumerator = fm.enumerator(at: macHostDir, includingPropertiesForKeys: nil) {
+                for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+                    macHostFiles.append(fileURL.path)
+                }
+            }
+            XCTAssertFalse(macHostFiles.isEmpty)
+            let checkMacHost = Process()
+            checkMacHost.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            checkMacHost.arguments = [
+                "swiftc", "-typecheck", "-parse-as-library", "-module-name", "MyStudio",
+                "-swift-version", "6", "-I", hostModDir.path
+            ] + macHostFiles
+            let macHostPipe = Pipe()
+            checkMacHost.standardError = macHostPipe
+            try checkMacHost.run()
+            let macHostErr = String(data: macHostPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            checkMacHost.waitUntilExit()
+            XCTAssertEqual(checkMacHost.terminationStatus, 0, "Generated macOS host MyStudio failed typecheck against MyStudioCore + ZeroKitUI:\n\(macHostErr)")
 
             // Generated iOS hosts must forward hardware keys, or Escape can never cancel a live drag
             for (block, forward) in [
@@ -4787,16 +4836,212 @@ final class ZeroKitTests: XCTestCase {
             baseColorOverride: SIMD4<Float>(0.05, 0.06, 0.09, 1.0),
             intensity: 1.0
         ))
+        // Foreground panel drawn AFTER Aurora on the same `.baseChrome` layer must composite strictly ABOVE Aurora.
+        ctx.addRect(
+            CGRect(x: 110, y: 60, width: 100, height: 80),
+            radiusPt: 0,
+            fill: SIMD4<Float>(0.96, 0.78, 0.14, 1.0),
+            layer: .baseChrome
+        )
         let scene = ctx.finishScene()
         let (img, _) = try comp.encodeOffscreen(scene: scene)
         let rgba = extractRGBA(img)
         // Verify Aurora actually painted colorful non-black gradients across the framebuffer
-        let topLeftIdx = (Int(Double(img.height) * 0.25) * img.width + Int(Double(img.width) * 0.20)) * 4
-        let topRightIdx = (Int(Double(img.height) * 0.20) * img.width + Int(Double(img.width) * 0.76)) * 4
+        let topLeftIdx = (Int(Double(img.height) * 0.15) * img.width + Int(Double(img.width) * 0.12)) * 4
+        let topRightIdx = (Int(Double(img.height) * 0.15) * img.width + Int(Double(img.width) * 0.86)) * 4
         let topBlue = Int(rgba[topLeftIdx + 2])
         let topRightRed = Int(rgba[topRightIdx])
         XCTAssertGreaterThan(topBlue, 20, "Aurora primary blue wash must illuminate top-left")
         XCTAssertGreaterThan(topRightRed, 15, "Aurora secondary purple/magenta wash must illuminate top-right")
+        // Verify foreground panel at center (160, 100)pt = (320, 200)px was NOT occluded by Aurora
+        let centerIdx = (Int(Double(img.height) * 0.50) * img.width + Int(Double(img.width) * 0.50)) * 4
+        XCTAssertGreaterThan(Int(rgba[centerIdx]), 210, "Foreground panel red channel must appear above Aurora")
+        XCTAssertGreaterThan(Int(rgba[centerIdx + 1]), 170, "Foreground panel green channel must appear above Aurora")
+        XCTAssertLessThan(Int(rgba[centerIdx + 2]), 70, "Foreground panel blue channel must not be overwritten by Aurora")
+    }
+
+    @MainActor
+    func testAstraAuditEngineLifecycleAndCustomQuadContracts() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        // 1. Oversized (> 4096 B) custom quad fragmentUniforms + shaderExtensionUniforms bind cleanly via MTLBuffer fallback.
+        let largeQuadShader = """
+        #include <metal_stdlib>
+        using namespace metal;
+        struct TexturedQuadInstance {
+            float4 rect; float4 clipRect; float4 uvRect; float4 borderColor; float4 tintColor;
+            float4 params0; float4 params1; float4 params2; float4 params3; float4 params4; float4 xform; uint4 texMeta;
+        };
+        struct UIFrameUniforms { float2 resolution; float2 uvScale; float4 flags; };
+        struct LargeOut { float4 position [[position]]; float2 uv; };
+        vertex LargeOut largeQuadVert(
+            uint vid [[vertex_id]], uint iid [[instance_id]],
+            constant TexturedQuadInstance* quads [[buffer(0)]],
+            constant UIFrameUniforms& frame [[buffer(1)]]
+        ) {
+            const float2 corners[6] = { {0,0}, {1,0}, {0,1}, {1,0}, {1,1}, {0,1} };
+            float2 c = corners[vid];
+            TexturedQuadInstance q = quads[iid];
+            float2 pos = q.rect.xy + c * q.rect.zw;
+            float2 ndc = (pos / frame.resolution) * 2.0 - 1.0;
+            ndc.y = -ndc.y;
+            LargeOut out;
+            out.position = float4(ndc, 0.0, 1.0);
+            out.uv = c;
+            return out;
+        }
+        fragment float4 largeQuadFrag(
+            LargeOut in [[stage_in]],
+            constant float4* lut [[buffer(0)]],
+            texture2d<float> glassMip [[texture(10)]],
+            texture2d<float> sharpScene [[texture(11)]]
+        ) {
+            // Index 400 = byte offset 6400 (> 4096-byte Metal inline limit!)
+            float4 fromLUT = lut[400];
+            constexpr sampler s(mag_filter::linear, min_filter::linear);
+            float4 bg = sharpScene.sample(s, in.uv * 0.5);
+            return float4(max(fromLUT.rgb, bg.rgb * 0.0), 1.0);
+        }
+        fragment float4 sampleSharpFrag(
+            LargeOut in [[stage_in]],
+            texture2d<float> glassMip [[texture(10)]],
+            texture2d<float> sharpScene [[texture(11)]]
+        ) {
+            constexpr sampler s(mag_filter::linear, min_filter::linear);
+            return float4(sharpScene.sample(s, float2(0.1, 0.1)).rgb, 1.0);
+        }
+        fragment float4 sampleGlassFrag(
+            LargeOut in [[stage_in]],
+            texture2d<float> glassMip [[texture(10)]],
+            texture2d<float> sharpScene [[texture(11)]]
+        ) {
+            constexpr sampler s(mag_filter::linear, min_filter::linear);
+            return float4(glassMip.sample(s, float2(0.1, 0.1), level(0.0)).rgb, 1.0);
+        }
+        """
+        let largePipe = CustomQuadPipeline(label: "LargeUniformQuad", mslSource: largeQuadShader, vertexFunction: "largeQuadVert", fragmentFunction: "largeQuadFrag", includeZeroKitCoreHelpers: false)
+        let sharpPipe = CustomQuadPipeline(label: "SharpOnlyQuad", mslSource: largeQuadShader, vertexFunction: "largeQuadVert", fragmentFunction: "sampleSharpFrag", includeZeroKitCoreHelpers: false)
+        let glassPipe = CustomQuadPipeline(label: "GlassAutoLayerQuad", mslSource: largeQuadShader, vertexFunction: "largeQuadVert", fragmentFunction: "sampleGlassFrag", includeZeroKitCoreHelpers: false)
+
+        var lut = [SIMD4<Float>](repeating: SIMD4<Float>(0, 0, 0, 1), count: 512) // 8192 bytes!
+        lut[400] = SIMD4<Float>(0.2, 0.9, 0.3, 1.0)
+        let lutBytes = lut.withUnsafeBytes { Array($0) }
+        XCTAssertEqual(lutBytes.count, 8192)
+
+        ctx.beginFrame(viewportPt: CGSize(width: 64, height: 64), scale: 1.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
+        ctx.shaderExtensionUniforms = [UInt8](repeating: 0, count: 6144)
+        ctx.addCustomQuad(pipeline: largePipe, rectPt: CGRect(x: 0, y: 0, width: 64, height: 64), fragmentUniforms: lutBytes, layer: .cards)
+        let (largeImg, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let largeRGBA = extractRGBA(largeImg)
+        let mid = (32 * largeImg.width + 32) * 4
+        XCTAssertGreaterThan(Int(largeRGBA[mid + 1]), 200, "Oversized 8192B uniform buffer must reach fragment shader cleanly")
+
+        // 2a. Custom quad with `requestsGlassBackdrop: true` and omitted `layer` auto-routes to `.glassChrome` and samples real blurred scene.
+        ctx.beginFrame(viewportPt: CGSize(width: 64, height: 64), scale: 1.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0.9, 0.1, 0.1, 1.0)
+        ctx.addCustomQuad(pipeline: glassPipe, rectPt: CGRect(x: 0, y: 0, width: 64, height: 64), requestsGlassBackdrop: true)
+        let glassScene = ctx.finishScene()
+        XCTAssertEqual(glassScene.layerQuads[RenderLayer.glassChrome.rawValue].count, 1, "requestsGlassBackdrop must default to post-blur layer")
+        let (glassImg, _) = try comp.encodeOffscreen(scene: glassScene)
+        let glassRGBA = extractRGBA(glassImg)
+        XCTAssertGreaterThan(Int(glassRGBA[(32 * glassImg.width + 32) * 4]), 180, "Auto-routed glass quad must sample red scene via glassMipTex")
+
+        // 2b. Sharp-only custom quad (`requestsSharpSceneTexture: true, requestsGlassBackdrop: false`) forces offscreen `sTex` and samples real sharp backdrop (including external backdrop without blur pyramid).
+        let extDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 64, height: 64, mipmapped: false)
+        extDesc.usage = [.shaderRead]
+        let extTex = try XCTUnwrap(dev.makeTexture(descriptor: extDesc))
+        var extBytes = [UInt8](repeating: 0, count: 64 * 64 * 4)
+        for i in stride(from: 0, to: extBytes.count, by: 4) { extBytes[i] = 240; extBytes[i+1] = 220; extBytes[i+2] = 10; extBytes[i+3] = 255 } // cyan BGRA
+        extTex.replace(region: MTLRegionMake2D(0, 0, 64, 64), mipmapLevel: 0, withBytes: extBytes, bytesPerRow: 64 * 4)
+
+        ctx.beginFrame(viewportPt: CGSize(width: 64, height: 64), scale: 1.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
+        ctx.externalGlassBackdropTexture = extTex
+        ctx.externalGlassBackdropSizePx = SIMD2<Float>(64, 64)
+        ctx.addCustomQuad(pipeline: sharpPipe, rectPt: CGRect(x: 0, y: 0, width: 64, height: 64), requestsSharpSceneTexture: true)
+        let sharpScene = ctx.finishScene()
+        XCTAssertTrue(sharpScene.needsSharpSceneTexture)
+        XCTAssertTrue(sharpScene.needsOffscreenSceneTexture)
+        XCTAssertFalse(sharpScene.needsBlurPyramid)
+        let (sharpImg, _) = try comp.encodeOffscreen(scene: sharpScene)
+        let sharpRGBA = extractRGBA(sharpImg)
+        XCTAssertGreaterThan(Int(sharpRGBA[(32 * sharpImg.width + 32) * 4 + 2]), 200, "Sharp-only quad must sample cyan external backdrop without requiring blur pyramid")
+
+        // 3. Collapsed `withTransform(scale: 0)` rolls back sharp-texture demand from pruned liquid fields.
+        ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
+        ctx.externalGlassBackdropTexture = extTex
+        ctx.withTransform(pivotPt: CGPoint(x: 60, y: 40), scale: 0.0) {
+            ctx.addLiquidField(
+                boundsPt: CGRect(x: 0, y: 0, width: 120, height: 80),
+                shapes: [(centerPt: SIMD2<Float>(60, 40), halfSizePt: SIMD2<Float>(24, 16), radiusPt: 12, angleRad: 0)],
+                frost: 0.05,
+                layer: .glassChrome
+            )
+        }
+        XCTAssertFalse(ctx.finishScene().needsSharpSceneTexture, "Collapsed transform must prune liquid field sharp-texture demand")
+
+        // 4. `finishScene()` finalization hooks are strictly idempotent within a frame generation.
+        ctx.beginFrame(viewportPt: CGSize(width: 100, height: 100), scale: 1.0, isLightMode: false, time: 0)
+        var preRuns = 0
+        var postRuns = 0
+        ctx.registerPreFinishHook { c in
+            preRuns += 1
+            c.addRect(CGRect(x: 10, y: 10, width: 20, height: 20), radiusPt: 0, fill: SIMD4<Float>(1, 0, 0, 1), layer: .baseChrome)
+        }
+        ctx.registerPostEmitHook { c in
+            postRuns += 1
+            c.mutatePendingGeometry { ui, _, _, _, _, _, _, _ in
+                if !ui[0].isEmpty { ui[0][0].fillColor.y += 0.25 }
+            }
+        }
+        let s1 = ctx.finishScene()
+        let s2 = ctx.finishScene()
+        XCTAssertEqual(preRuns, 1, "preFinishHook must execute once per frameGeneration")
+        XCTAssertEqual(postRuns, 1, "postEmitHook must execute once per frameGeneration")
+        XCTAssertEqual(s1.layerUI[0].count, 1)
+        XCTAssertEqual(s2.layerUI[0].count, 1)
+        XCTAssertEqual(s2.layerUI[0][0].fillColor.y, Float(0.25), accuracy: 0.001, "postEmitHook must not apply twice on repeated finishScene()")
+
+        // 5. Explicit `releaseFrameResources()` + `releaseGeometryStorage()` release transient frame references cleanly.
+        final class Token {}
+        struct FrameKey {}
+        struct AttachKey {}
+        struct PersistKey {}
+        weak var weakFrame: Token?
+        weak var weakAttach: Token?
+        weak var weakHookCapture: Token?
+        weak var weakPersist: Token?
+        var releasedScene: RenderScene
+        do {
+            let fTok = Token()
+            let aTok = Token()
+            let hTok = Token()
+            let pTok = Token()
+            weakFrame = fTok
+            weakAttach = aTok
+            weakHookCapture = hTok
+            weakPersist = pTok
+            ctx.beginFrame(viewportPt: CGSize(width: 64, height: 64), scale: 1.0, isLightMode: false, time: 0)
+            ctx.extensionStorage[ObjectIdentifier(PersistKey.self)] = pTok
+            ctx.frameStorage[ObjectIdentifier(FrameKey.self)] = fTok
+            ctx.sceneAttachments[ObjectIdentifier(AttachKey.self)] = aTok
+            ctx.registerPreFinishHook { _ in _ = hTok }
+            releasedScene = ctx.finishScene()
+            ctx.releaseFrameResources()
+        }
+        XCTAssertNil(weakFrame, "frameStorage must be released by releaseFrameResources()")
+        XCTAssertNil(weakHookCapture, "per-frame hook closures must be released by releaseFrameResources()")
+        XCTAssertNotNil(weakAttach, "sceneAttachments stays alive on RenderScene until releaseGeometryStorage()")
+        releasedScene.releaseGeometryStorage()
+        XCTAssertNil(weakAttach, "sceneAttachments must be released by releaseGeometryStorage()")
+        XCTAssertNotNil(weakPersist, "persistent extensionStorage must survive releaseFrameResources()")
+        ctx.extensionStorage.removeValue(forKey: ObjectIdentifier(PersistKey.self))
     }
 
     // 58. TexturePool O(1) LRU eviction + ambient primary/secondary swatches

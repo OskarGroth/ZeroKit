@@ -725,6 +725,8 @@ public enum TextureAlphaMode: Sendable, Equatable {
     public let retainedRefs: [AnyObject]
     public var customPipeline: CustomQuadPipeline?
     public var fragmentUniforms: [UInt8]?
+    public var requestsGlassBackdrop: Bool
+    public var requestsSharpSceneTexture: Bool
 
     public init(
         instance: TexturedQuadInstanceGPU,
@@ -733,7 +735,9 @@ public enum TextureAlphaMode: Sendable, Equatable {
         videoCbCrTexture: MTLTexture? = nil,
         retainedRefs: [AnyObject] = [],
         customPipeline: CustomQuadPipeline? = nil,
-        fragmentUniforms: [UInt8]? = nil
+        fragmentUniforms: [UInt8]? = nil,
+        requestsGlassBackdrop: Bool = false,
+        requestsSharpSceneTexture: Bool = false
     ) {
         self.instance = instance
         self.rgbaTexture = rgbaTexture
@@ -742,6 +746,8 @@ public enum TextureAlphaMode: Sendable, Equatable {
         self.retainedRefs = retainedRefs
         self.customPipeline = customPipeline
         self.fragmentUniforms = fragmentUniforms
+        self.requestsGlassBackdrop = requestsGlassBackdrop
+        self.requestsSharpSceneTexture = requestsSharpSceneTexture
     }
 }
 
@@ -933,7 +939,7 @@ public struct RenderScene {
         resolvedScrollEdgePocketBoundsPx() != nil
     }
     public var needsBlurPyramid: Bool { !glassBandsPx.isEmpty || hasActiveScrollEdgePocket }
-    public var needsOffscreenSceneTexture: Bool { needsBlurPyramid || requiresOffscreenSceneTexture }
+    public var needsOffscreenSceneTexture: Bool { needsBlurPyramid || requiresOffscreenSceneTexture || needsSharpSceneTexture }
     /// `true` while per-layer GPU geometry arrays are intact (becomes `false` after `releaseGeometryStorage()`).
     public var hasRetainedGeometry: Bool {
         let n = RenderLayer.allCases.count
@@ -950,9 +956,10 @@ public struct RenderScene {
     public var totalQuads: Int { cachedTotalQuads }
     public var totalGlyphQuads: Int { cachedTotalGlyphQuads }
 
-    /// Releases transient GPU instance arrays once `Compositor.encode` has copied them to Metal ring
-    /// buffers, keeping `RenderContext`'s backing arrays uniquely referenced (refcount == 1) so the
-    /// next frame's `beginFrame()` avoids 120 Hz Swift copy-on-write reallocations (~1.3 MB/frame).
+    /// Releases transient GPU instance arrays and per-frame object references (`userPayload`,
+    /// `sceneAttachments`, `retainedFrameRefs`, `externalGlassBackdropTexture`) once `Compositor.encode`
+    /// has copied them to Metal ring buffers, keeping `RenderContext`'s backing arrays uniquely referenced
+    /// (refcount == 1) so the next frame's `beginFrame()` avoids 120 Hz Swift copy-on-write reallocations.
     public mutating func releaseGeometryStorage() {
         layerUI = []
         layerUIVibrancy = []
@@ -963,6 +970,7 @@ public struct RenderScene {
         layerOrderedGroups = []
         externalGlassBackdropTexture = nil
         userPayload = nil
+        sceneAttachments.removeAll(keepingCapacity: false)
         retainedFrameRefs = []
     }
 

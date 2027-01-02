@@ -103,14 +103,18 @@ public extension RenderContext {
             intensity: state.intensity
         )
         let bytes = withUnsafeBytes(of: &u) { Array($0) }
-        addCustomQuad(
-            pipeline: ZeroKitUIPipelines.auroraBackdrop,
-            rectPt: bounds,
-            params0: SIMD4<Float>(0, 0, 0, 1.0),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 1.0, time, scale),
-            fragmentUniforms: bytes,
-            layer: layer
-        )
+        // Commit Aurora in its own ordered slice so subsequent foreground UI (`addRect`, controls, text)
+        // on the same layer always composites strictly above the Aurora backdrop instead of behind `layerQuads`.
+        withOrderedGroup(layer: layer) {
+            addCustomQuad(
+                pipeline: ZeroKitUIPipelines.auroraBackdrop,
+                rectPt: bounds,
+                params0: SIMD4<Float>(0, 0, 0, 1.0),
+                params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 1.0, time, scale),
+                fragmentUniforms: bytes,
+                layer: layer
+            )
+        }
     }
 
     /// Analytical GPU Cubic Bezier Ribbon connecting `(leftY0..leftY1)` to `(rightY0..rightY1)`
