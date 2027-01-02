@@ -53,7 +53,9 @@ public final class FloatingSidebar {
         switch surface {
         case .sidebarGlass:
             let targetLayer = layer ?? .glassChrome
-            ctx.addSoftShadow(panelRect, radiusPt: r, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.12 : 0.30), opacity: opacity, occluderOpaque: true, layer: targetLayer)
+            if ctx.isWindowKey && !ctx.reduceTransparency {
+                ctx.addSoftShadow(panelRect, radiusPt: r, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.12 : 0.30), opacity: opacity, occluderOpaque: true, layer: targetLayer)
+            }
             ctx.addAppleWindowMaterial(
                 panelRect,
                 radiusPt: r,
@@ -149,21 +151,27 @@ public final class FloatingSidebar {
         }
 
         let role: FontRole = isSelected ? .semibold : .medium
-        let textInk: SIMD4<Float>
-        let symInk: SIMD4<Float>
+        let useGlassVib = (layer.rawValue >= RenderLayer.glassChrome.rawValue) && ctx.isWindowKey && !ctx.reduceTransparency
+        let textInkVal: Ink
+        let symInkVal: Ink
         if isSelected {
             switch selectionStyle {
             case .accent:
                 let fg = Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast)
-                textInk = fg
-                symInk = fg
+                textInkVal = .solid(fg)
+                symInkVal = .solid(fg)
             case .subtleGlass:
-                textInk = pal.textPrimary
-                symInk = pal.accent
+                textInkVal = useGlassVib ? ctx.glassInk(.primary) : .solid(pal.textPrimary)
+                symInkVal = .solid(pal.accent)
             }
         } else {
-            textInk = (selectionStyle == .subtleGlass) ? pal.textSecondary : pal.textPrimary
-            symInk = accentUnselectedSymbol ? pal.accent : pal.textSecondary
+            if useGlassVib {
+                textInkVal = (selectionStyle == .subtleGlass) ? ctx.glassInk(.secondary) : ctx.glassInk(.primary)
+                symInkVal = accentUnselectedSymbol ? .solid(pal.accent) : ctx.glassInk(.secondary)
+            } else {
+                textInkVal = .solid((selectionStyle == .subtleGlass) ? pal.textSecondary : pal.textPrimary)
+                symInkVal = .solid(accentUnselectedSymbol ? pal.accent : pal.textSecondary)
+            }
         }
 
         ctx.drawSymbol(
@@ -172,7 +180,7 @@ public final class FloatingSidebar {
             centerYPt: Float(rect.midY),
             pointSize: symbolSizePt,
             role: role,
-            color: symInk,
+            ink: symInkVal,
             clipPt: clipPt,
             layer: layer
         )
@@ -194,7 +202,7 @@ public final class FloatingSidebar {
             yPt: titleY,
             role: role,
             sizePt: fontSizePt,
-            color: textInk,
+            ink: textInkVal,
             maxWidthPt: max(16, rect.width - 38 - badgeReserve),
             clipPt: clipPt,
             layer: layer

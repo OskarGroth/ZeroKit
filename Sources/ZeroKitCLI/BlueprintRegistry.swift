@@ -33,7 +33,8 @@ extension ZeroKitCLI {
         "LiquidGlassTabBar": (["tab-bar", "glass-tab-bar"], ["LiquidGlassTabBarBlueprint"], "1:1 macOS 27 Liquid Glass floating tab bar with 120 Hz gliding borderless selection pill, keyboard focus halo, and inactive-window flattening.", ["MorphGroup", "RenderContext"]),
         "FloatingSidebar": (["sidebar", "floating-sidebar"], ["FloatingSidebarShellBlueprint", "FloatingSidebarShell"], "Floating Liquid Glass translucent macOS sidebar shell with 120 Hz collapsible spring rail and gliding active row.", ["FlexLayout", "Spring1D", "MorphGroup"]),
         "CommandPalette": (["command-palette"], ["CommandPalettePopoverBlueprint", "CommandPalettePopover"], "Fuzzy-searchable Cmd+K modal command palette with keyboard navigation, anchored popover, and focus restoration.", ["OverlayManager", "ComboboxBehavior", "ShortcutRouter"]),
-        "SplitView": (["split-view", "split-inspector"], ["SplitInspectorBlueprint", "SplitInspector"], "Draggable resizable 2-pane split layout with 120 Hz collapsible inspector spring and coalesced undo/redo.", ["SplitLayout", "UndoStack", "ShortcutRouter"])
+        "SplitView": (["split-view", "split-inspector"], ["SplitInspectorBlueprint", "SplitInspector"], "Draggable resizable 2-pane split layout with 120 Hz collapsible inspector spring and coalesced undo/redo.", ["SplitLayout", "UndoStack", "ShortcutRouter"]),
+        "GlassEffectContainer": (["glass-container", "glass-morph"], [], "Apple macOS 26/27 Liquid Glass morph container uniting neighboring glass capsules or morphing a glass button into a search pill or popover via smooth-min SDF metaball blending.", ["RenderContext", "LiquidField"])
     ]
 
     /// Right-pads a string without ever truncating long slug lists.

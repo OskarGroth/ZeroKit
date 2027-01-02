@@ -343,6 +343,13 @@ public final class ComponentsGalleryBlueprint {
 
         let glassBtnW = min(240, max(140, swatchRect.width - 36))
         let glassBtnRect = CGRect(x: swatchRect.midX - glassBtnW * 0.5, y: swatchRect.midY - 18, width: glassBtnW, height: 36)
+        let glassBtnPressed = !disabled && ctx.pressedElementID == "zk_cg_btn_glass"
+        let glassBtnMotion = controlState.resolveGlassPress(
+            id: "zk_cg_btn_glass",
+            isPressed: glassBtnPressed,
+            pointerPt: ctx.pointerPositionPt,
+            reduceMotion: ctx.reduceMotion
+        )
         ButtonAtom.draw(
             into: ctx,
             id: "zk_cg_btn_glass",
@@ -352,8 +359,12 @@ public final class ComponentsGalleryBlueprint {
             cornerRadiusPt: 18,
             rectPt: glassBtnRect,
             isHovered: hoveredID == "zk_cg_btn_glass",
+            isPressed: glassBtnPressed,
             isFocused: focusedID == "zk_cg_btn_glass",
             isDisabled: disabled,
+            pressProgress: glassBtnMotion.pressProgress,
+            rippleProgress: glassBtnMotion.rippleProgress,
+            pointerPt: glassBtnMotion.pointerPt,
             clipPt: clipRect,
             layer: .glassChrome
         )

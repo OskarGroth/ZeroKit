@@ -333,6 +333,10 @@ public final class ZeroKitPointerTracker {
                 target.requestDriverRender(immediateWake: true)
             } else {
                 target.setDriverPointer(pointPt, hoveredID: target.hoveredElementID)
+                if inside {
+                    // Keep pointer-localized interactive glass glow tracking the cursor at 120 Hz while dragging inside a pressed button.
+                    target.requestDriverRender(immediateWake: false)
+                }
             }
             return
         }

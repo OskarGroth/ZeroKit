@@ -538,8 +538,7 @@ vertex CardVertexOut cardSurfaceVertex(
                                           rd.x * inst.xform.z + rd.y * inst.xform.w);
     }
 
-    float2 ndc = (pixelPos / max(resolution, float2(1.0))) * 2.0 - 1.0;
-    ndc.y = -ndc.y;
+    float2 ndc = zkScreenPxToTargetNDC(pixelPos, resolution, frame);
 
     CardVertexOut out;
     // True homogeneous w = clipW guarantees 100% perspective-correct 1/w interpolation (zero affine bend!)
@@ -549,6 +548,7 @@ vertex CardVertexOut cardSurfaceVertex(
     out.cardUV = (local + halfSize) / max(halfSize * 2.0, float2(1.0));
     out.screenUV = pixelPos / max(resolution, float2(1.0));
     out.pixelPos = pixelPos;
+    out.targetOriginPx = (frame.targetRectPx.z > 0.5 && frame.targetRectPx.w > 0.5) ? frame.targetRectPx.xy : float2(0.0);
     out.localClipPos = localClipPos;
     out.clipRect = inst.clipRect;
     out.uvRect = inst.uvRect;
@@ -571,7 +571,7 @@ fragment float4 cardSurfaceFragment(
     texture2d<float> videoYTex [[texture(8)]],
     texture2d<float> videoCbCrTex [[texture(9)]]
 ) {
-    if (isClippedDual(in.position.xy, in.localClipPos, in.clipRect)) {
+    if (isClippedDual(in.position.xy + in.targetOriginPx, in.localClipPos, in.clipRect)) {
         discard_fragment();
     }
     texture2d<float> rgbaTex = rgbaTextures[min(in.texSlot, 7u)];
@@ -963,7 +963,7 @@ vertex UIVertexOut uiSurfaceVertex(
         ? (max(1.5, min(inst.params4.x, 6.0)) + 0.5)
         : ((modeV > 0.5 && modeV < 1.5)
             ? ((inst.params4.y > 0.5) ? 0.5 : 1.5)
-            : ((modeV > 6.5) ? 1.5 : 0.0));
+            : ((modeV > 6.5 && modeV < 7.5) ? 2.0 : ((modeV > 6.5) ? 1.5 : 0.0)));
     float padPx = padPt * max(inst.params1.w, 1.0);
     float2 paddedSize = inst.rect.zw + float2(padPx * 2.0);
     float2 localTL = uv * paddedSize - float2(padPx);
@@ -984,7 +984,19 @@ vertex UIVertexOut uiSurfaceVertex(
     out.sampleUV = out.screenUV * frame.uvScale;
     out.uvScale = frame.uvScale;
     out.pixelPos = screenPx;
+    out.targetOriginPx = (frame.targetRectPx.z > 0.5 && frame.targetRectPx.w > 0.5) ? frame.targetRectPx.xy : float2(0.0);
     out.invRes = frame.uvScale / resolution;
+    if (frame.lensBackdropRectPx.z > 0.5 && frame.lensBackdropRectPx.w > 0.5) {
+        float2 lTexSz = frame.lensBackdropRectPx.zw;
+        float2 lValidSz = max(frame.lensBackdropValidPx.xy, float2(1.0));
+        out.lensUV = (screenPx - frame.lensBackdropRectPx.xy) / lTexSz;
+        out.lensInvSize = float2(1.0) / lTexSz;
+        out.lensMaxUV = lValidSz / lTexSz;
+    } else {
+        out.lensUV = out.sampleUV;
+        out.lensInvSize = out.invRes;
+        out.lensMaxUV = out.uvScale;
+    }
     out.rect = inst.rect;
     out.clipRect = inst.clipRect;
     out.fillColor = inst.fillColor;
@@ -1114,7 +1126,7 @@ inline float4 evaluateShowcaseUISurface(
     texture2d<float> glassMipTex,
     texture2d<float> sceneTex
 ) {
-    if (isClippedDual(in.position.xy, in.rect.xy + in.localTopLeft, in.clipRect)) {
+    if (isClippedDual(in.position.xy + in.targetOriginPx, in.rect.xy + in.localTopLeft, in.clipRect)) {
         discard_fragment();
     }
 
@@ -2202,117 +2214,9 @@ inline float4 evaluateShowcaseUISurface(
         return float4(saturate(col), coverage * opacity);
     }
 
-    // Mode 7: Clear Refractive Liquid Glass Control Lens (macOS 27 Switch 50x31 & Slider 26x21 LiftLayer on press/drag)
-    // Calibrated 1:1 against live macOS 27.2 Dark Aqua & Light Aqua NSSlider/NSSwitch LiftLayer captures:
-    // - Inward (-nrm) convex meniscus refraction flares the track outward along the curved left/right glass walls.
-    // - Luminous crystal glass face (brightened smoked crystal in Dark Aqua, crisp optical crystal in Light Aqua).
-    // - Bright top/bottom inner specular catch-light shelves + crisp dark/silver outer perimeter bevel.
+    // Mode 7: Shared Calibrated Clear Refractive Liquid Glass Lens (`LiftLayer` control knob & tab-bar selection pill)
     if (mode > 6.5) {
-        float backing = max(in.params1.w, 1.0);
-        float gs = saturate(glassStrength);
-        float2 pPt = in.localPos / backing;
-        float2 halfPt = max(halfSize / backing, float2(1.0));
-        float rPt = min(radius / backing, min(halfPt.x, halfPt.y));
-
-        float3 sdf = appleSupercircleSDF(pPt, halfPt, rPt);
-        float dPt = sdf.x;
-        float2 nrm = sdf.yz;
-        float aaPt = max(fwidth(dPt), 1e-4);
-        float coverage = saturate(0.5 - dPt / aaPt);
-        float highContrast = in.params2.x;
-        float outerW = mix(0.92, 1.15, highContrast);
-        float outerRing = saturate(dPt / aaPt + 0.5) * saturate((outerW - dPt) / aaPt + 0.5);
-        if (coverage <= 0.002 && outerRing <= 0.002) discard_fragment();
-
-        float2 minUV = float2(0.0005);
-        float2 maxUV = max(in.uvScale - float2(0.0005), float2(0.002));
-        float2 pxToUV = backing * in.invRes;
-
-        float3 col = float3(0.0);
-        if (coverage > 0.002) {
-            float negD = max(-dPt, 0.0);
-            float minHalf = min(halfPt.x, halfPt.y);
-
-            // 1. Inward (-nrm) convex meniscus refraction (Apple CASDFGlassDisplacementEffect):
-            // Pulling sample coordinates INWARD along -nrm causes the horizontal slider/switch track
-            // to flare dramatically upward & downward along the curved left/right glass walls!
-            float innerH = clamp(minHalf * 0.58, 4.5, 9.0);
-            float innerAmt = clamp(minHalf * 0.50, 4.4, 7.8) * gs;
-            float dispMag = appleRefractionOffset(negD, 1.0 / innerH, innerAmt);
-            float rimT = saturate(1.0 - negD / innerH);
-
-            float2 domePull = -(pPt / max(halfPt, float2(1.0))) * (0.42 * gs);
-            float2 baseDispPt = domePull - nrm * dispMag;
-
-            // Subtle chromatic dispersion matching Apple's clean neutral Clear Glass optics
-            float dispSpread = 0.04 * (rimT * rimT) * gs;
-            float2 uvR = clamp(in.sampleUV + baseDispPt * (1.0 + dispSpread) * pxToUV, minUV, maxUV);
-            float2 uvG = clamp(in.sampleUV + baseDispPt * pxToUV, minUV, maxUV);
-            float2 uvB = clamp(in.sampleUV + baseDispPt * (1.0 - dispSpread) * pxToUV, minUV, maxUV);
-
-            float3 ambientBg7 = (lightMode > 0.5) ? float3(0.96, 0.96, 0.97) : float3(0.04, 0.04, 0.048);
-            float4 sR = zkSanitize4(sceneTex.sample(s, uvR));
-            float4 sG = zkSanitize4(sceneTex.sample(s, uvG));
-            float4 sB = zkSanitize4(sceneTex.sample(s, uvB));
-            float3 refr = float3(
-                sR.r + ambientBg7.r * (1.0 - saturate(sR.a)),
-                sG.g + ambientBg7.g * (1.0 - saturate(sG.a)),
-                sB.b + ambientBg7.b * (1.0 - saturate(sB.a))
-            );
-
-            // Subtle optical polish along curved meniscus wall
-            float4 swRaw = zkSanitize4(glassMipTex.sample(sMip, uvG, level(0.50)));
-            float3 softWall = swRaw.rgb + ambientBg7 * (1.0 - saturate(swRaw.a));
-            col = mix(refr, softWall, (rimT * rimT) * 0.20);
-
-            // 2. Calibrated macOS 27 Clear LiftLayer glass face grading:
-            // Dark Aqua: lifts dark canvas [30] -> luminous smoked crystal [48..60], blue track [76,136,248] -> [71,119,209].
-            // Light Aqua: crisp bright optical crystal [236..248] with subtle cool meniscus refraction along sides.
-            float wallArc = pow(rimT, 1.55);
-            if (lightMode > 0.5) {
-                float midDip = (1.0 - wallArc) * 0.042;
-                col = col * (1.0 - midDip) + float3(0.012) * wallArc;
-                float sideMeniscus = pow(abs(nrm.x), 2.0) * pow(rimT, 2.2) * 0.14;
-                col = mix(col, col * 0.84, sideMeniscus);
-            } else {
-                col = saturate(col * 0.80 + float3(0.088 + 0.042 * wallArc));
-                float shelfGlow = pow(abs(nrm.y), 1.6) * pow(rimT, 1.35) * 0.055;
-                col = saturate(col + float3(shelfGlow));
-            }
-
-            // 3. Crisp macOS 27 CASDFKeyFillHighlightEffect inner top/bottom specular catch-light shelves
-            // Measured at negD ≈ 0.5..1.8pt: Dark [82..90], Light [254..255]
-            float rimWidth = 1.85;
-            float specT = saturate(negD / rimWidth);
-            float specFall = (specT < 1.0) ? pow(1.0 - specT, 1.25) : 0.0;
-            float specAA = saturate(negD / aaPt + 0.5);
-            float topKey = saturate(-nrm.y * 0.92 + 0.22) * specFall * specAA;
-            float botFill = saturate( nrm.y * 0.92 + 0.22) * specFall * specAA * 0.92;
-            float sideGlint = pow(abs(nrm.x), 2.2) * specFall * specAA * 0.22;
-            if (lightMode > 0.5) {
-                float rimA = saturate((topKey * 0.82 + botFill * 0.78 + sideGlint * 0.45) * gs);
-                col = saturate(mix(col, float3(1.0, 1.0, 1.0), rimA));
-            } else {
-                float rimA = saturate((topKey * 0.46 + botFill * 0.44 + sideGlint * 0.24) * gs);
-                float3 rimTarget = saturate(col + float3(0.32, 0.32, 0.34));
-                col = saturate(mix(col, rimTarget, rimA));
-            }
-
-            if (in.fillColor.a > 0.001) {
-                col = mix(col, in.fillColor.rgb, saturate(in.fillColor.a));
-            }
-        }
-
-        // 4. Crisp outer perimeter bevel ring framing the floating glass capsule
-        float sideWeight = pow(abs(nrm.x), 1.8);
-        float3 outerCol = (lightMode > 0.5)
-            ? mix(mix(float3(0.74, 0.74, 0.755), float3(0.54, 0.54, 0.555), sideWeight), float3(0.0, 0.0, 0.0), highContrast)
-            : mix(float3(0.048, 0.048, 0.052), float3(0.88, 0.88, 0.90), highContrast);
-        float outerAlpha = outerRing * mix(lightMode > 0.5 ? 0.86 : 0.88, 0.95, highContrast) * (1.0 - coverage);
-        float outA = saturate(coverage + outerAlpha);
-        if (outA <= 0.002) discard_fragment();
-        float3 outRGB = (col * coverage + outerCol * outerAlpha) / max(outA, 1e-5);
-        return float4(saturate(outRGB), outA * opacity);
+        return evaluateMode7ClearGlassLens(in, glassMipTex, sceneTex);
     }
 
     // Mode 6: Native macOS 8-spoke NSProgressIndicator indeterminate spinner (crisp Retina SDF capsules)
@@ -3114,8 +3018,7 @@ vertex GlyphVertexOut glyphQuadVertex(
             projected = g.xform.xy + float2(rd.x * g.xform.w - rd.y * g.xform.z,
                                             rd.x * g.xform.z + rd.y * g.xform.w);
         }
-        float2 ndc = (projected / resolution) * 2.0 - 1.0;
-        ndc.y = -ndc.y;
+        float2 ndc = zkScreenPxToTargetNDC(projected, resolution, frame);
         clipPos = float4(ndc * clipW, 0.0, clipW);
         screenPx = projected;
     } else {
@@ -3126,6 +3029,7 @@ vertex GlyphVertexOut glyphQuadVertex(
     out.uv = uv;
     out.color = outColor;
     out.pixelPos = screenPx;
+    out.targetOriginPx = (frame.targetRectPx.z > 0.5 && frame.targetRectPx.w > 0.5) ? frame.targetRectPx.xy : float2(0.0);
     out.localPixelPos = localPos;
     out.clipRect = g.clipRect;
     out.isColorGlyph = g.flags.x;
@@ -3139,7 +3043,7 @@ inline float4 evaluateShowcaseGlyphQuad(
     GlyphVertexOut in,
     texture2d<float> atlasTex
 ) {
-    if (isClippedDual(in.position.xy, in.localPixelPos, in.clipRect)) {
+    if (isClippedDual(in.position.xy + in.targetOriginPx, in.localPixelPos, in.clipRect)) {
         discard_fragment();
     }
     constexpr sampler s(address::clamp_to_edge, filter::linear);
@@ -3252,6 +3156,7 @@ fragment float4 glyphQuadFragmentPlusDarker(
         + ZeroKitShaderSource.sharedCorePasses + "\n"
         + ZeroKitShaderSource.uiSolidFragmentSource + "\n"
         + ZeroKitShaderSource.uiGlassFragmentSource + "\n"
+        + ZeroKitShaderSource.uiLensFragmentSource + "\n"
         + extensionSource
 
 }

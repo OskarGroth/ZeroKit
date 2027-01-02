@@ -59,7 +59,8 @@ public enum MaterialAtom {
     ) -> CGRect {
         let targetLayer = layer ?? (ctx.activeLayer.rawValue < RenderLayer.glassChrome.rawValue ? .glassChrome : ctx.activeLayer)
         let r = ctx.themeRadius(radiusPt)
-        if shadowSigmaPt > 0.1 {
+        let suppressShadow = ctx.reduceTransparency || (respectsInactiveWindow && !ctx.isWindowKey)
+        if shadowSigmaPt > 0.1 && !suppressShadow {
             ctx.addSoftShadow(
                 rectPt,
                 radiusPt: r,
@@ -133,16 +134,18 @@ public enum MaterialAtom {
             textX = badgeRect.maxX + 9
         }
 
+        let primInk = ctx.glassInk(.primary)
+        let secInk = ctx.glassInk(.secondary)
         let maxW = max(20, rectPt.maxX - textX - pad)
         if let sub = subtitle, !sub.isEmpty {
             let lineOffset = 7.5 * CGFloat(ctx.textScale)
             let titleY = ctx.centeredTextOriginY(centerYPt: rectPt.midY - lineOffset, role: .semibold, sizePt: 12.5, applyTextScale: true)
             let subY = ctx.centeredTextOriginY(centerYPt: rectPt.midY + lineOffset, role: .regular, sizePt: 11, applyTextScale: true)
-            ctx.drawText(title, xPt: Float(textX), yPt: titleY, role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
-            ctx.drawText(sub, xPt: Float(textX), yPt: subY, role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
+            ctx.drawText(title, xPt: Float(textX), yPt: titleY, role: .semibold, sizePt: 12.5, ink: primInk, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
+            ctx.drawText(sub, xPt: Float(textX), yPt: subY, role: .regular, sizePt: 11, ink: secInk, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
         } else {
             let titleY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .semibold, sizePt: 12.5, applyTextScale: true)
-            ctx.drawText(title, xPt: Float(textX), yPt: titleY, role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
+            ctx.drawText(title, xPt: Float(textX), yPt: titleY, role: .semibold, sizePt: 12.5, ink: primInk, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
         }
 
         if let id {

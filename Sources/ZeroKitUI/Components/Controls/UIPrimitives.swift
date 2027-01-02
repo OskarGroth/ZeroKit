@@ -45,21 +45,24 @@ public extension RenderContext {
         let targetLayer: RenderLayer = (useGlass && layer.rawValue < RenderLayer.glassChrome.rawValue) ? .glassChrome : layer
 
         if useGlass {
-            addSoftShadow(
-                rect,
-                radiusPt: multiline ? 14 : Float(rect.height * 0.5),
-                sigmaPt: 10,
-                offsetYPt: 4,
-                color: SIMD4<Float>(0, 0, 0, palette.isLight ? 0.08 : 0.24),
-                occluderOpaque: true,
-                clipPt: clipPt,
-                layer: targetLayer
-            )
+            let glassR = multiline ? 14 : Float(rect.height * 0.5)
+            if isWindowKey && !reduceTransparency {
+                addSoftShadow(
+                    rect,
+                    radiusPt: glassR,
+                    sigmaPt: 4.5,
+                    offsetYPt: 6.5,
+                    color: SIMD4<Float>(0, 0, 0, palette.isLight ? 0.022 : 0.060),
+                    occluderOpaque: true,
+                    clipPt: clipPt,
+                    layer: targetLayer
+                )
+            }
             addLiquidGlass(
                 rect,
-                radiusPt: multiline ? 14 : Float(rect.height * 0.5),
-                border: isFocused ? focusBorder : nil,
-                borderWidthPt: isFocused ? 2.0 : 0.0,
+                radiusPt: glassR,
+                border: isFocused ? focusBorder : (increaseContrast ? palette.borderStrong : nil),
+                borderWidthPt: isFocused ? 2.0 : (increaseContrast ? 1.0 : 0.0),
                 clipPt: clipPt,
                 layer: targetLayer
             )

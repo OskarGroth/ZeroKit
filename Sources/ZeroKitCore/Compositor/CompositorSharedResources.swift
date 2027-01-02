@@ -1491,7 +1491,8 @@ public final class CompositorSharedResources {
                     )
                 }
                 let expectedUniformMembers: [(offset: Int, type: MTLDataType)] = [
-                    (0, .float2), (8, .float2), (16, .float4), (32, .float4), (48, .float4), (64, .float4)
+                    (0, .float2), (8, .float2), (16, .float4), (32, .float4), (48, .float4), (64, .float4),
+                    (80, .float4), (96, .float4), (112, .float4)
                 ]
                 guard uStruct.members.count == expectedUniformMembers.count else {
                     throw CompositorError.failedToCompileShaders(

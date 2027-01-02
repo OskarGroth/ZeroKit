@@ -723,7 +723,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             behindWindowLuma: resolvedBehindWindowLumaState().luma,
             adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
-            pressedElementID: pressedElementID
+            pressedElementID: pressedElementID,
+            pointerPositionPt: pointerPt
         )
         tempCtx.activeModalMinZOrder = activeModalMinZOrder
         ctrl.buildScene(
@@ -2119,6 +2120,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
             pressedElementID: pressedElementID,
+            pointerPositionPt: pointerPt,
             edrHeadroom: resolvedDisplayEDRHeadroom()
         )
         renderContext.activeModalMinZOrder = activeModalMinZOrder
@@ -2340,7 +2342,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             behindWindowLuma: resolvedBehindWindowLumaState().luma,
             adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
-            pressedElementID: pressedElementID
+            pressedElementID: pressedElementID,
+            pointerPositionPt: pointerPt
         )
         renderContext.activeModalMinZOrder = activeModalMinZOrder
         if sharedBackdropPublisher != nil {
@@ -2463,6 +2466,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
             pressedElementID: pressedElementID,
+            pointerPositionPt: pointerPt,
             edrHeadroom: resolvedDisplayEDRHeadroom()
         )
         tempCtx.activeModalMinZOrder = activeModalMinZOrder
