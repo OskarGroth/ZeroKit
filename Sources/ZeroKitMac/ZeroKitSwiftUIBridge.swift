@@ -425,10 +425,16 @@ public final class ZeroKitWindow: NSWindow {
         return activeTopCanvasView()
     }
 
+    /// Returns the frontmost visible `ZeroKitCanvasView` currently owning the window via an open
+    /// modal, popover, or context menu, if any.
+    internal func blockingModalOrContextMenuCanvas() -> ZeroKitCanvasView? {
+        Self.findBlockingModalOrContextMenuCanvas(in: contentView)
+    }
+
     /// Returns `true` when any visible `ZeroKitCanvasView` currently owns the window via an open
     /// modal, popover, or context menu (so custom window stoplights must yield to modal/menu dismissal).
     internal func hasBlockingModalOrContextMenu() -> Bool {
-        Self.containsBlockingModalOrContextMenu(in: contentView)
+        blockingModalOrContextMenuCanvas() != nil
     }
 
     private static func actionID(for kind: ZeroKitWindowStoplightKind) -> String {
@@ -439,32 +445,54 @@ public final class ZeroKitWindow: NSWindow {
         }
     }
 
-    /// Verifies that a visible `ZeroKitCanvasView` covering `windowPt` actually rendered the matching
-    /// enabled stoplight `HitRegion` in its current `lastScene` (preventing invisible/unrendered
-    /// stoplights from intercepting clicks when `contentView` or a controller omits stoplights).
-    private func hasRenderedStoplight(_ kind: ZeroKitWindowStoplightKind, atWindowPoint windowPt: NSPoint) -> Bool {
+    /// Verifies that `canvas` is frontmost & unoccluded at `windowPt`, and that its current `lastScene`
+    /// contains a visible, unclipped, enabled stoplight `HitRegion` for `actionID` without a higher-zOrder
+    /// scene region sitting on top of it.
+    internal func canActivateRenderedStoplight(
+        actionID targetAction: String,
+        in canvas: ZeroKitCanvasView,
+        atWindowPoint windowPt: NSPoint
+    ) -> Bool {
         guard showsCustomStoplights,
-              let cv = Self.findTopmostCanvasView(in: contentView, containingWindowPoint: windowPt),
-              let scene = cv.lastScene else { return false }
-        let targetAction = Self.actionID(for: kind)
-        let localPt = cv.convert(windowPt, from: nil)
-        return scene.hitRegions.contains { region in
-            region.actionID == targetAction
-                && region.isEnabled
-                && region.rectPt.contains(localPt)
+              !canvas.isHiddenOrHasHiddenAncestor,
+              canvas.window === self,
+              let root = contentView,
+              let hitView = root.hitTest(root.convert(windowPt, from: nil)),
+              hitView === canvas,
+              let scene = canvas.lastScene else { return false }
+        let localPt = canvas.convert(windowPt, from: nil)
+        guard let region = scene.hitRegions.last(where: { r in
+            guard r.actionID == targetAction, r.isEnabled, r.rawBodyScale > 0.001 else { return false }
+            let visibleRect = r.clipRectPt.map { r.screenBoundingRectPt.intersection($0) } ?? r.screenBoundingRectPt
+            return !visibleRect.isNull && visibleRect.width > 0 && visibleRect.height > 0 && visibleRect.contains(localPt)
+        }) else { return false }
+        if let topHit = scene.hitTest(pointPt: localPt, minZOrder: nil), topHit.zOrder > region.zOrder {
+            return false
         }
+        return true
     }
 
-    private static func containsBlockingModalOrContextMenu(in view: NSView?) -> Bool {
-        guard let view, !view.isHidden else { return false }
-        if let cv = view as? ZeroKitCanvasView,
-           cv.activeModalMinZOrder != nil || cv.isContextMenuOpen {
-            return true
-        }
+    /// Verifies that the frontmost unoccluded `ZeroKitCanvasView` at `windowPt` actually rendered the
+    /// matching visible, unclipped, enabled stoplight `HitRegion` in its current `lastScene`.
+    private func hasRenderedStoplight(_ kind: ZeroKitWindowStoplightKind, atWindowPoint windowPt: NSPoint) -> Bool {
+        guard let root = contentView,
+              let hitView = root.hitTest(root.convert(windowPt, from: nil)),
+              let cv = hitView as? ZeroKitCanvasView else { return false }
+        return canActivateRenderedStoplight(actionID: Self.actionID(for: kind), in: cv, atWindowPoint: windowPt)
+    }
+
+    private static func findBlockingModalOrContextMenuCanvas(in view: NSView?) -> ZeroKitCanvasView? {
+        guard let view, !view.isHidden else { return nil }
         for sub in view.subviews.reversed() {
-            if containsBlockingModalOrContextMenu(in: sub) { return true }
+            if let found = findBlockingModalOrContextMenuCanvas(in: sub) { return found }
         }
-        return false
+        if let cv = view as? ZeroKitCanvasView,
+           cv.controller?.modalMinZOrder != nil
+            || cv.controller?.isModalOverlayOpen == true
+            || cv.hasActiveContextMenuBlocking {
+            return cv
+        }
+        return nil
     }
 
     private func topLeftWindowPoint(from eventLocationInWindow: NSPoint) -> CGPoint {
@@ -719,6 +747,25 @@ public final class ZeroKitWindow: NSWindow {
                 requestTopCanvasRender()
 
             case .leftMouseDown:
+                // Cross-canvas modal/menu ownership: if a sibling ZeroKitCanvasView owns a modal or context
+                // menu and this click targets a different view, dismiss the context menu or route/consume the
+                // click so an underlying sibling canvas cannot start a drag or fire controls behind the modal.
+                if let blockingCanvas = blockingModalOrContextMenuCanvas(), let root = contentView {
+                    let hitView = root.hitTest(root.convert(event.locationInWindow, from: nil))
+                    let targetsBlocking = hitView.map { $0 === blockingCanvas || $0.isDescendant(of: blockingCanvas) } ?? false
+                    if !targetsBlocking {
+                        if blockingCanvas.hasActiveContextMenuBlocking {
+                            blockingCanvas.dismissContextMenu()
+                        } else {
+                            let localPt = blockingCanvas.convert(event.locationInWindow, from: nil)
+                            if blockingCanvas.bounds.contains(localPt) {
+                                blockingCanvas.mouseDown(with: event)
+                            }
+                        }
+                        return
+                    }
+                }
+
                 let topLeftPt = topLeftWindowPoint(from: event.locationInWindow)
                 if !hasBlockingModalOrContextMenu(),
                    let kind = customStoplight(atTopLeftPoint: topLeftPt),

@@ -495,6 +495,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public private(set) var lastScrollEventInvertedFromDevice: Bool = false
     public var isContextMenuOpen: Bool { activeContextMenu != nil }
+    internal var hasActiveContextMenuBlocking: Bool {
+        if let menu = activeContextMenu { return !menu.isDismissing }
+        return false
+    }
     internal var activeContextMenu: ZeroKitContextMenuOverlay?
     private var contextMenuOriginModalZOrder: Int = 0
     private var lastReportedVisible: Bool?
@@ -675,8 +679,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         if let event,
            let zkw = window as? ZeroKitWindow,
            zkw.hasCustomWindowChrome,
-           activeModalMinZOrder == nil,
-           !isContextMenuOpen {
+           !zkw.hasBlockingModalOrContextMenu() {
             let winTopLeft = CGPoint(x: event.locationInWindow.x, y: zkw.frame.height - event.locationInWindow.y)
             guard !ZeroKitWindowStoplights.containsGroup(pointPt: winTopLeft, window: zkw) else {
                 return super.acceptsFirstMouse(for: event)

@@ -411,18 +411,102 @@ final class ZeroKitWindowChromeTests: XCTestCase {
         let axA = (canvasA.accessibilityChildren() as? [ZeroKitAXElement]) ?? []
         let closeAXA = try XCTUnwrap(axA.first { $0.regionID == "ax-\(ZeroKitWindowStoplights.closeActionID)" })
 
-        // Sibling canvas B opens a modal -> blocks VoiceOver close on canvas A!
+        // Sibling canvas B opens a modal -> blocks BOTH VoiceOver close AND pointer click on canvas A!
         ctrlB.modalMinZOrder = 4000
         XCTAssertFalse(closeAXA.accessibilityPerformPress(), "Modal on sibling canvas B must block VoiceOver stoplight activation on canvas A")
+        let clickOnButtonA = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: 122, y: multiWin.frame.height - 20),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: multiWin.windowNumber,
+            context: nil,
+            eventNumber: 12,
+            clickCount: 1,
+            pressure: 1
+        ))
+        multiWin.sendEvent(clickOnButtonA)
+        XCTAssertEqual(ctrlA.buttonClickCount, 0, "Modal on sibling canvas B must block pointer clicks reaching canvas A")
+        XCTAssertFalse(canvasA.acceptsFirstMouse(for: clickOnButtonA))
         ctrlB.modalMinZOrder = nil
 
-        // Sibling canvas B opens a context menu -> blocks VoiceOver close on canvas A!
+        // Sibling canvas B opens a context menu -> blocks VoiceOver close on canvas A, and outside click dismisses it!
         let dummyMenu = NSMenu()
         dummyMenu.addItem(NSMenuItem(title: "Test", action: nil, keyEquivalent: ""))
         canvasB.openAnchoredGlassMenu(dummyMenu, anchorRectPt: CGRect(x: 10, y: 10, width: 80, height: 24))
-        XCTAssertTrue(canvasB.isContextMenuOpen)
+        XCTAssertTrue(canvasB.hasActiveContextMenuBlocking)
         XCTAssertFalse(closeAXA.accessibilityPerformPress(), "Context menu on sibling canvas B must block VoiceOver stoplight activation on canvas A")
-        canvasB.dismissContextMenu()
+        multiWin.sendEvent(clickOnButtonA)
+        XCTAssertFalse(canvasB.hasActiveContextMenuBlocking, "Outside click targeting sibling canvas A must dismiss canvas B's context menu")
+        XCTAssertFalse(multiWin.hasBlockingModalOrContextMenu())
+        canvasB.dismissContextMenu(animated: false)
+
+        // AppKit view occluding stoplights blocks both pointer capture and VoiceOver press.
+        final class OpaqueCoverView: NSView {
+            override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+        }
+        let cover = OpaqueCoverView(frame: NSRect(x: 0, y: multiRoot.bounds.height - 60, width: 120, height: 60))
+        multiRoot.addSubview(cover)
+        let closeClickA = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: 26, y: multiWin.frame.height - 26),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: multiWin.windowNumber,
+            context: nil,
+            eventNumber: 13,
+            clickCount: 1,
+            pressure: 1
+        ))
+        multiWin.sendEvent(closeClickA)
+        XCTAssertNil(multiWin.trackedStoplight, "Occluded stoplight must not capture pointer clicks")
+        XCTAssertFalse(closeAXA.accessibilityPerformPress(), "Occluded stoplight must not activate via VoiceOver")
+        cover.removeFromSuperview()
+
+        // Hidden canvas blocks cached VoiceOver element press; plain NSWindow also rejects stoplight AX press.
+        canvasA.isHidden = true
+        XCTAssertFalse(closeAXA.accessibilityPerformPress(), "Hidden canvas must block cached VoiceOver stoplight press")
+        canvasA.isHidden = false
+
+        let plainWin = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 400, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        plainWin.isReleasedWhenClosed = false
+        let plainCanvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let plainCtx = plainCanvas.renderContext
+        plainCtx.beginFrame(viewportPt: CGSize(width: 400, height: 300), scale: 1.0, isLightMode: false)
+        plainCtx.registerHit(HitRegion(
+            id: "ax-\(ZeroKitWindowStoplights.closeActionID)",
+            actionID: ZeroKitWindowStoplights.closeActionID,
+            rectPt: CGRect(x: 19, y: 19, width: 14, height: 14),
+            zOrder: 6000,
+            role: .button,
+            label: "Close",
+            isEnabled: true,
+            isInteractive: false
+        ))
+        plainCanvas.installSceneForTesting(plainCtx.finishScene())
+        plainWin.contentView = plainCanvas
+        let plainAX = (plainCanvas.accessibilityChildren() as? [ZeroKitAXElement])?.first { $0.regionID == "ax-\(ZeroKitWindowStoplights.closeActionID)" }
+        XCTAssertEqual(plainAX?.isAccessibilitySelectorAllowed(#selector(NSAccessibilityElement.accessibilityPerformPress)), false)
+        XCTAssertEqual(plainAX?.accessibilityPerformPress(), false)
+        plainWin.close()
+
+        // Clipped-out stoplight HitRegion must never capture clicks.
+        let clippedCtx = canvasA.renderContext
+        clippedCtx.beginFrame(viewportPt: CGSize(width: 640, height: 420), scale: 2.0, isLightMode: false)
+        clippedCtx.registerHit(HitRegion(
+            id: "ax-\(ZeroKitWindowStoplights.closeActionID)",
+            actionID: ZeroKitWindowStoplights.closeActionID,
+            rectPt: CGRect(x: 19, y: 19, width: 14, height: 14),
+            clipRectPt: CGRect(x: 200, y: 200, width: 100, height: 100),
+            zOrder: 6000,
+            role: .button,
+            label: "Close",
+            isEnabled: true,
+            isInteractive: false
+        ))
+        canvasA.installSceneForTesting(clippedCtx.finishScene())
+        multiWin.sendEvent(closeClickA)
+        XCTAssertNil(multiWin.trackedStoplight, "Clipped-out stoplight must never capture clicks")
 
         // Prior transparent backing is preserved on disableCustomWindowChrome().
         let glassWin = ZeroKitWindow(contentRect: NSRect(x: 120, y: 120, width: 400, height: 300), title: "Glass Restore")
