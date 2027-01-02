@@ -4407,6 +4407,115 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(ctrl.activeTab, .blueprints)
         XCTAssertEqual(ctrl.lab15Blueprints.active, .controls)
     }
+
+    @MainActor
+    func testElasticMagnificationRubberBandSteppingAndRenderContext() throws {
+        // 1. Pure elastic zoom-in nudge + asymptotic tanh resistance + spring rubber-band settle to 0 Hz idle
+        var mag = ElasticMagnification()
+        XCTAssertEqual(mag.scale, 1.0, accuracy: 1e-5)
+        XCTAssertFalse(mag.isActive)
+        XCTAssertFalse(mag.isVisualTransformActive)
+
+        let noSteps = mag.handlePinch(magnificationDelta: 0.35, began: true, ended: false, anchorPt: CGPoint(x: 400, y: 300))
+        XCTAssertTrue(noSteps.isEmpty)
+        XCTAssertTrue(mag.isTracking)
+        XCTAssertTrue(mag.isVisualTransformActive)
+        XCTAssertGreaterThan(mag.scale, 1.01)
+        XCTAssertLessThan(mag.scale, 1.03)
+
+        // Heavy over-pinch saturates asymptotically strictly within 1.0 + maxElasticScale (1.03)
+        _ = mag.handlePinch(magnificationDelta: 10.0, began: false, ended: false)
+        XCTAssertLessThanOrEqual(mag.scale, 1.0301)
+        XCTAssertGreaterThan(mag.scale, 1.028)
+
+        // Non-finite input must not poison scale
+        _ = mag.handlePinch(magnificationDelta: .nan, began: false, ended: false)
+        XCTAssertTrue(mag.scale.isFinite)
+
+        // Release triggers damped spring rebound back to 1.0 and settles cleanly to isActive == false (0 Hz idle)
+        _ = mag.handlePinch(magnificationDelta: 0, began: false, ended: true)
+        XCTAssertFalse(mag.isTracking)
+        XCTAssertTrue(mag.isActive)
+        var settled = false
+        for _ in 0..<240 {
+            if !mag.step(dt: 1.0 / 120.0) {
+                settled = true
+                break
+            }
+        }
+        XCTAssertTrue(settled, "ElasticMagnification rebound spring must settle cleanly for 0 Hz idle")
+        XCTAssertEqual(mag.scale, 1.0, accuracy: 0.0005)
+        XCTAssertFalse(mag.isActive)
+        XCTAssertFalse(mag.isVisualTransformActive)
+
+        // 2. Stepped density zoom (in + out) + single-event boundary clamp without overstepping
+        var cols = 3
+        var stepped = ElasticMagnification()
+        let ev1 = stepped.handlePinch(magnificationDelta: 1.2, began: true, ended: false, onStep: { dir in
+            let next = cols - dir
+            guard next >= 2 && next <= 10 else { return false }
+            cols = next
+            return true
+        })
+        XCTAssertEqual(ev1.count, 1, "Single large delta at 3 cols must step once to 2 cols and rubber-band the remainder")
+        XCTAssertEqual(ev1[0].direction, 1)
+        XCTAssertTrue(ev1[0].didStep)
+        XCTAssertTrue(ev1[0].shouldTriggerHaptic)
+        XCTAssertEqual(cols, 2)
+        for _ in 0..<40 { _ = stepped.step(dt: 1.0 / 120.0) }
+        XCTAssertGreaterThan(stepped.scale, 1.01)
+        XCTAssertLessThanOrEqual(stepped.scale, 1.0301)
+
+        // Zoom-out (-1) steps cleanly back to 3 cols
+        _ = stepped.handlePinch(magnificationDelta: 0, began: false, ended: true)
+        let evOut = stepped.handlePinch(magnificationDelta: -0.6, began: true, ended: false, onStep: { dir in
+            let next = cols - dir
+            guard next >= 2 && next <= 10 else { return false }
+            cols = next
+            return true
+        })
+        XCTAssertEqual(evOut.count, 1)
+        XCTAssertEqual(evOut[0].direction, -1)
+        XCTAssertEqual(cols, 3)
+
+        // 3. Reduce Motion suppresses elastic scale while preserving discrete stepping
+        var rm = ElasticMagnification()
+        var rmCols = 4
+        let rmSteps = rm.handlePinch(magnificationDelta: 0.6, began: true, ended: false, reduceMotion: true, onStep: { dir in
+            let next = rmCols - dir
+            guard next >= 2 && next <= 10 else { return false }
+            rmCols = next
+            return true
+        })
+        XCTAssertEqual(rmSteps.count, 1)
+        XCTAssertEqual(rmCols, 3)
+        XCTAssertEqual(rm.scale, 1.0, accuracy: 1e-5)
+        XCTAssertFalse(rm.isVisualTransformActive)
+
+        // 4. RenderContext.withElasticMagnification scales GPU primitives & HitRegions cleanly (and is a no-op at 1.0)
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available in headless environment")
+        }
+        let atlas = GlyphAtlas(device: device)
+        let ctx = RenderContext(atlas: atlas)
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 300)
+        var activeMag = ElasticMagnification(maxElasticScale: 0.05)
+        _ = activeMag.handlePinch(magnificationDelta: 2.0, began: true, ended: false)
+        XCTAssertGreaterThan(activeMag.scale, 1.04)
+
+        ctx.beginFrame(viewportPt: bounds.size, scale: 2.0, isLightMode: false, time: 0)
+        ctx.withElasticMagnification(activeMag, in: bounds) {
+            ctx.addRect(CGRect(x: 100, y: 100, width: 80, height: 40), radiusPt: 8, fill: SIMD4(1, 1, 1, 1), layer: .cards)
+            ctx.registerHit(HitRegion(id: "zoom_card", rectPt: CGRect(x: 100, y: 100, width: 80, height: 40), zOrder: 5, role: .card, label: "Zoom Card"))
+        }
+        let scene = ctx.finishScene()
+        let uiInst = try XCTUnwrap(scene.layerUI[RenderLayer.cards.rawValue].first)
+        XCTAssertEqual(uiInst.xform.w, activeMag.scale, accuracy: 1e-4, "withElasticMagnification must encode uniform GPU scale via xform.w")
+        let hit = try XCTUnwrap(scene.hitRegions.first { $0.id == "zoom_card" })
+        XCTAssertEqual(hit.bodyScale, activeMag.scale, accuracy: 1e-4, "HitRegion must carry matching rigid-body scale")
+        XCTAssertEqual(hit.bodyPivotPt.x, bounds.midX, accuracy: 1e-3)
+        XCTAssertEqual(hit.bodyPivotPt.y, bounds.midY, accuracy: 1e-3)
+    }
 }
 
 @MainActor

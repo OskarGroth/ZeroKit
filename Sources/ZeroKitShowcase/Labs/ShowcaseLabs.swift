@@ -4271,6 +4271,7 @@ public final class ShowcaseController: ZeroKitPageController {
             swiftUIModel.swiftUIGridPausedForZeroKitTest = false
         }
         lab7Motion.cancelActiveSwipeGesture()
+        lab6Grid.magnification.reset()
         if activeTab != tab {
             unmarkOutgoingTextEditors()
         }
@@ -4670,6 +4671,7 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             if lab6Grid.handleAction(id: id) {
                 if lab6Grid.viewMode != .gallery {
+                    lab6Grid.magnification.reset()
                     if isGridScrollTestRunning { stopGridScrollTest() }
                     if isSwiftUIGridScrollTestRunning { stopSwiftUIGridTest() }
                     if isResizeTortureRunning { stopResizeTorture(restoreFrame: true) }
@@ -5322,6 +5324,13 @@ public final class ShowcaseController: ZeroKitPageController {
         }
         if isCalendarActive {
             lab13Calendar.handlePinch(delta: magnificationDelta, pointerPt: canvasView?.pointerPt)
+            return
+        }
+        if activeTab == .collectionGrid && lab6Grid.viewMode == .gallery {
+            lab6Grid.handlePinch(magnificationDelta: magnificationDelta, phase: phase, pointerPt: canvasView?.pointerPt)
+            if swiftUIModel.gridThumbnailSizeNorm != lab6Grid.thumbnailSizeNorm {
+                swiftUIModel.gridThumbnailSizeNorm = lab6Grid.thumbnailSizeNorm
+            }
             return
         }
         guard activeTab == .virtualFeedPinch else { return }

@@ -67,6 +67,7 @@ public final class CollectionGridLab {
     private var cachedTotalContentH: Float = 200
     public var scroll = ScrollAxisState()
     public var hover = HoverAnimator()
+    public var magnification = ElasticMagnification()
 
     // Shared-element hero expand state (same card ID, zero view handoff!)
     public var expandedItemID: String?
@@ -78,6 +79,7 @@ public final class CollectionGridLab {
     private var cardSprings: [String: CardSprings] = [:]
     private var lastCardRects: [String: CGRect] = [:]
     private var lastGridWidth: CGFloat = 0
+    private var lastMaxFitCols: Int = 10
     private var hoveredID: String?
     private var videoProvider: VideoTextureProvider?
     private var hoverVideoFrame: VideoTextureProvider.VideoFrameTextures?
@@ -152,6 +154,7 @@ public final class CollectionGridLab {
         var active = false
         if scroll.step(dt: dt) { active = true }
         if hover.step(dt: dt) { active = true }
+        if magnification.step(dt: dt, reduceMotion: reduceMotion) { active = true }
         if heroExpandSpring.step(dt: dt) { active = true }
         if heroExpandSpring.position < 0.005 && heroExpandSpring.target < 0.5 {
             expandedItemID = nil
@@ -362,6 +365,7 @@ public final class CollectionGridLab {
         // always drag the window and scrolled cards behind the pocket never steal hovers or clicks.
         let cardHitClip = CGRect(x: gridClip.minX, y: barRect.maxY, width: gridClip.width, height: max(0, gridClip.maxY - barRect.maxY))
         let maxFitCols = max(2, min(10, Int(floor((Float(gridClip.width) + 10.0) / 86.0))))
+        lastMaxFitCols = maxFitCols
         let spanCols = Float(max(1, maxFitCols - 2))
         let cols = max(2, min(maxFitCols, Int(round(Float(maxFitCols) - thumbnailSizeNorm * spanCols))))
         let gap: Float = cols >= 7 ? 8.0 : 12.0
@@ -422,6 +426,23 @@ public final class CollectionGridLab {
         var activeSpringIDs: Set<String> = []
         activeSpringIDs.reserveCapacity(128)
 
+        let applyElasticZoom = (expandT <= 0.005) && magnification.isVisualTransformActive
+        // When zoomed inside outer `ctx.withClip(gridClip)`, omit redundant inner `gridClip` so
+        // zoom-out (< 1.0×) never shrinks the viewport clip inward and leaves empty edge strips,
+        // and pre-compensate `cardHitClip` so zoom-in (> 1.0×) never raises hit areas into the toolbar.
+        let cardDrawClip: CGRect? = applyElasticZoom ? nil : gridClip
+        let effectiveCardHitClip: CGRect = {
+            guard applyElasticZoom else { return cardHitClip }
+            let invS = CGFloat(1.0 / max(0.5, magnification.scale))
+            let pivX = gridClip.midX
+            let pivY = gridClip.midY
+            let x0 = pivX + (cardHitClip.minX - pivX) * invS
+            let y0 = pivY + (cardHitClip.minY - pivY) * invS
+            let x1 = pivX + (cardHitClip.maxX - pivX) * invS
+            let y1 = pivY + (cardHitClip.maxY - pivY) * invS
+            return CGRect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))
+        }()
+        func emitCards() {
         for (item, contentRect) in cachedTargetRects {
             let isExpanded = (item.id == expandedItemID && expandT > 0.01)
             if !isExpanded && (contentRect.maxY < visMinY || contentRect.minY > visMaxY) {
@@ -496,7 +517,7 @@ public final class CollectionGridLab {
                 captionBlurHeightPt: (showCaptions && wScrim > 0.01) ? Float(68 + hAmt * 32) * wScrim : 0,
                 scrimStrength: (showCaptions && wScrim > 0.01) ? 0.94 * wScrim : 0,
                 opacity: dim,
-                clipPt: gridClip,
+                clipPt: cardDrawClip,
                 layer: layer
             )
 
@@ -522,14 +543,14 @@ public final class CollectionGridLab {
                         + SIMD4<Float>(1, 1, 1, 0.30) * (1.0 - wClassic)
                     let symCol = SIMD4<Float>(0, 0, 0, 1) * wClassic
                         + SIMD4<Float>(1, 1, 1, 0.96) * (1.0 - wClassic)
-                    ctx.addRect(playCircle, radiusPt: Float(badgeD * 0.5) * (1.0 - w84), fill: badgeFill, border: badgeBord, borderWidthPt: wClassic > 0.5 ? 1.0 : 0.65, clipPt: gridClip, layer: pLayer, bypassStyleTransform: true)
-                    ctx.drawSymbol("play.fill", centerXPt: Float(playCircle.midX + 0.6), centerYPt: Float(playCircle.midY), pointSize: cols >= 7 ? 7 : 9, role: .semibold, color: symCol, clipPt: gridClip, layer: pLayer)
+                    ctx.addRect(playCircle, radiusPt: Float(badgeD * 0.5) * (1.0 - w84), fill: badgeFill, border: badgeBord, borderWidthPt: wClassic > 0.5 ? 1.0 : 0.65, clipPt: cardDrawClip, layer: pLayer, bypassStyleTransform: true)
+                    ctx.drawSymbol("play.fill", centerXPt: Float(playCircle.midX + 0.6), centerYPt: Float(playCircle.midY), pointSize: cols >= 7 ? 7 : 9, role: .semibold, color: symCol, clipPt: cardDrawClip, layer: pLayer)
                 }
             }
 
             if showCaptions {
                 let titleLayer: RenderLayer = isPromoted ? .promotedCard : .cardOverlays
-                let capClip = gridClip.intersection(screenRect)
+                let capClip = applyElasticZoom ? screenRect : gridClip.intersection(screenRect)
                 let morphedCardR = AppleUIEra.morphRadius(cardRadius, rectPt: screenRect, eraProgress: effEra, timeline: ctx.eraTimeline)
                 let padR = CGFloat(morphedCardR)
                 ctx.withLockedModernChrome {
@@ -604,13 +625,23 @@ public final class CollectionGridLab {
                 ctx.registerHit(HitRegion(
                     id: item.id,
                     rectPt: screenRect,
-                    clipRectPt: cardHitClip,
+                    clipRectPt: effectiveCardHitClip,
                     zOrder: isPromoted ? 28 : 8,
                     role: .card,
                     label: "\(item.title) by \(item.creator)",
                     groupID: "lab6_masonry"
                 ))
             }
+        }
+        }
+        if applyElasticZoom {
+            ctx.withClip(gridClip) {
+                ctx.withElasticMagnification(magnification, in: gridClip) {
+                    emitCards()
+                }
+            }
+        } else {
+            emitCards()
         }
         if cardSprings.count > activeSpringIDs.count + 64 {
             cardSprings = cardSprings.filter { activeSpringIDs.contains($0.key) }
@@ -747,6 +778,7 @@ public final class CollectionGridLab {
             return true
         default:
             if id.hasPrefix("col_") {
+                magnification.reset()
                 if expandedItemID == id && heroExpandSpring.target > 0.5 {
                     if reduceMotion { heroExpandSpring.snap(to: 0) } else { heroExpandSpring.animate(to: 0) }
                 } else {
@@ -785,6 +817,40 @@ public final class CollectionGridLab {
         let usable = sizeSliderTrackRect.insetBy(dx: 8, dy: 0)
         let frac = Float((pointPt.x - usable.minX) / max(1, usable.width))
         thumbnailSizeNorm = max(0, min(1, frac))
+    }
+
+    public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, pointerPt: CGPoint? = nil) {
+        guard viewMode == .gallery else {
+            magnification.reset()
+            return
+        }
+        guard expandedItemID == nil || heroExpandSpring.target <= 0.5 else {
+            magnification.reset()
+            return
+        }
+        let maxCols = max(2, min(10, lastMaxFitCols))
+        let spanCols = Float(max(1, maxCols - 2))
+        let began = phase == .began
+        let ended = phase == .ended || phase == .cancelled
+        let steps = magnification.handlePinch(
+            magnificationDelta: magnificationDelta,
+            began: began,
+            ended: ended,
+            anchorPt: pointerPt,
+            reduceMotion: reduceMotion,
+            onStep: { dir in
+                let curCols = max(2, min(maxCols, Int(round(Float(maxCols) - self.thumbnailSizeNorm * spanCols))))
+                let nextCols = curCols - dir
+                guard nextCols >= 2 && nextCols <= maxCols && nextCols != curCols else {
+                    return false
+                }
+                self.thumbnailSizeNorm = max(0, min(1, Float(maxCols - nextCols) / spanCols))
+                return true
+            }
+        )
+        if steps.contains(where: { $0.didStep && $0.shouldTriggerHaptic }) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+        }
     }
 
     public func handleHover(id: String?, pointerPt: CGPoint?) {
