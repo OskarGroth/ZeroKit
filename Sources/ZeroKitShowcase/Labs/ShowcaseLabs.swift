@@ -5742,6 +5742,13 @@ public final class ShowcaseController: ZeroKitPageController {
         guard !showCommandPalette else { return }
         lab7Motion.cancelActiveSwipeGesture()
         lab6Grid.magnification.reset()
+        let now = CACurrentMediaTime()
+        if lab3Markdown.fontScaleSpring.isGestureDriven {
+            lab3Markdown.handlePinch(delta: 0, phase: .cancelled, timestamp: now)
+        }
+        if lab8Sheet.zoomSpring.isGestureDriven {
+            lab8Sheet.handlePinch(delta: 0, phase: .cancelled, timestamp: now)
+        }
         unmarkOutgoingTextEditors()
         if focusedEditorID != "cmd_palette_input" {
             savedEditorIDBeforePalette = focusedEditorID

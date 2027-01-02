@@ -4493,7 +4493,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(underdamped.scale, 0.97 - 1e-6, "Scale must stay strictly within 1.0 - maxElasticScale even when underdamped")
         }
 
-        // 3. Reduce Motion suppresses elastic scale while preserving discrete stepping
+        // 3. Reduce Motion suppresses elastic scale (including mid-gesture toggle) while preserving discrete stepping
         var rm = ElasticMagnification()
         var rmCols = 4
         let rmSteps = rm.handlePinch(magnificationDelta: 0.6, began: true, ended: false, reduceMotion: true, onStep: { dir in
@@ -4506,6 +4506,22 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(rmCols, 3)
         XCTAssertEqual(rm.scale, 1.0, accuracy: 1e-5)
         XCTAssertFalse(rm.isVisualTransformActive)
+
+        var rmMid = ElasticMagnification()
+        _ = rmMid.handlePinch(magnificationDelta: 0.4, began: true, ended: false)
+        XCTAssertTrue(rmMid.isVisualTransformActive)
+        XCTAssertTrue(rmMid.step(dt: 1.0 / 120.0, reduceMotion: true))
+        XCTAssertEqual(rmMid.scale, 1.0, accuracy: 1e-5, "Enabling Reduce Motion mid-pinch must immediately snap visual scale to 1.0")
+        XCTAssertFalse(rmMid.isVisualTransformActive)
+
+        // Custom epsilon keeps isActive and isVisualTransformActive consistent on release
+        var coarse = ElasticMagnification(maxElasticScale: 0.03, stepThreshold: 0.5, epsilon: 0.01)
+        _ = coarse.handlePinch(magnificationDelta: 0.08, began: true, ended: false)
+        XCTAssertLessThan(abs(coarse.scale - 1.0), 0.01)
+        _ = coarse.handlePinch(magnificationDelta: 0, began: false, ended: true)
+        XCTAssertFalse(coarse.isActive)
+        XCTAssertFalse(coarse.isVisualTransformActive)
+        XCTAssertEqual(coarse.scale, 1.0, accuracy: 1e-6)
 
         // 4. RenderContext.withElasticMagnification scales GPU primitives & HitRegions cleanly (and is a no-op at 1.0)
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -4531,12 +4547,22 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(hit.bodyPivotPt.x, bounds.midX, accuracy: 1e-3)
         XCTAssertEqual(hit.bodyPivotPt.y, bounds.midY, accuracy: 1e-3)
 
-        // 5. Gallery pinch density step clears stale video hover (0 Hz idle) & Command Palette blocks/resets pinch
+        // 5. Gallery pinch density step clears stale video hover (0 Hz idle), Lightbox dismissal gates pinch,
+        //    and Command Palette terminates active pinch springs across Gallery, Markdown, and Million Cells
         let gridLab = CollectionGridLab()
         gridLab.handleHover(id: "col_4", pointerPt: CGPoint(x: 200, y: 200))
         XCTAssertTrue(gridLab.hasActiveVideo, "Hovering video card col_4 should activate video playback")
         gridLab.handlePinch(magnificationDelta: 0.7, phase: .began, pointerPt: CGPoint(x: 200, y: 200))
         XCTAssertFalse(gridLab.hasActiveVideo, "Density step reflow must clear stale video hover so display link can return to 0 Hz idle")
+
+        // While hero lightbox is still closing (target=0, position>0.005), pinch must not mutate gallery density
+        gridLab.expandedItemID = "col_0"
+        gridLab.heroExpandSpring.snap(to: 0.5)
+        gridLab.heroExpandSpring.animate(to: 0.0)
+        let sizeDuringDismiss = gridLab.thumbnailSizeNorm
+        gridLab.handlePinch(magnificationDelta: 0.8, phase: .began, pointerPt: CGPoint(x: 200, y: 200))
+        XCTAssertEqual(gridLab.thumbnailSizeNorm, sizeDuringDismiss, accuracy: 1e-6, "Pinch must remain gated while hero lightbox is dismissing")
+        XCTAssertFalse(gridLab.magnification.isActive)
 
         let showcaseCtrl = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
         showcaseCtrl.activeTab = .collectionGrid
@@ -4549,6 +4575,21 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         showcaseCtrl.handlePinch(magnificationDelta: 0.8, phase: .began, timestamp: 2.0)
         XCTAssertFalse(showcaseCtrl.lab6Grid.magnification.isActive, "Command palette modal must suppress underlying gallery pinch")
         XCTAssertEqual(showcaseCtrl.lab6Grid.thumbnailSizeNorm, sizeBeforeModalPinch, accuracy: 1e-6)
+        showcaseCtrl.dismissCommandPalette()
+
+        // Opening Command Palette mid-pinch on Markdown or Million Cells must release gesture-driven springs (0 Hz idle)
+        showcaseCtrl.activeTab = .virtualFeedPinch
+        showcaseCtrl.handlePinch(magnificationDelta: 0.2, phase: .began, timestamp: 3.0)
+        XCTAssertTrue(showcaseCtrl.lab3Markdown.fontScaleSpring.isGestureDriven)
+        showcaseCtrl.openCommandPalette()
+        XCTAssertFalse(showcaseCtrl.lab3Markdown.fontScaleSpring.isGestureDriven, "Command palette must terminate active Markdown pinch spring")
+        showcaseCtrl.dismissCommandPalette()
+
+        showcaseCtrl.activeTab = .millionCellSheet
+        showcaseCtrl.handlePinch(magnificationDelta: 0.2, phase: .began, timestamp: 4.0)
+        XCTAssertTrue(showcaseCtrl.lab8Sheet.zoomSpring.isGestureDriven)
+        showcaseCtrl.openCommandPalette()
+        XCTAssertFalse(showcaseCtrl.lab8Sheet.zoomSpring.isGestureDriven, "Command palette must terminate active Million Cells pinch spring")
     }
 }
 

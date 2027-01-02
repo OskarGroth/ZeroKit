@@ -824,7 +824,7 @@ public final class CollectionGridLab {
             magnification.reset()
             return
         }
-        guard expandedItemID == nil || heroExpandSpring.target <= 0.5 else {
+        guard expandedItemID == nil && heroExpandSpring.position <= 0.005 else {
             magnification.reset()
             return
         }

@@ -50,7 +50,6 @@ public struct ElasticMagnification: Equatable, Sendable {
 
     private static let maxStepsPerEvent = 4
     private static let maxClampedRemainder: Float = 100.0
-    private static let defaultSettleEpsilon: Float = 0.00025
 
     /// Current visual scale factor (`1.0` at rest; strictly bounded within `1.0 ± maxElasticScale`).
     public var scale: Float {
@@ -62,7 +61,7 @@ public struct ElasticMagnification: Equatable, Sendable {
 
     /// `true` while the visual scale differs meaningfully from `1.0` (guards zero-cost render fast path).
     public var isVisualTransformActive: Bool {
-        abs(scale - 1.0) > Self.defaultSettleEpsilon
+        abs(scale - 1.0) > spring.epsilon
     }
 
     /// `true` while either tracking a live pinch or settling the rebound spring back to `1.0`.
@@ -136,12 +135,11 @@ public struct ElasticMagnification: Equatable, Sendable {
         }
 
         if ended {
-            let wasTracking = isTracking
             isTracking = false
             isSpringReboundingDuringGesture = false
             remainder = 0
             let clampedCurrent = scale
-            if reduceMotion || (!wasTracking && abs(clampedCurrent - 1.0) <= spring.epsilon) {
+            if reduceMotion || abs(clampedCurrent - 1.0) <= spring.epsilon {
                 spring.snap(to: 1.0)
             } else {
                 spring.snap(to: clampedCurrent)
@@ -208,10 +206,8 @@ public struct ElasticMagnification: Equatable, Sendable {
     @discardableResult
     public mutating func step(dt: Float, reduceMotion: Bool = false) -> Bool {
         if reduceMotion {
-            if !isTracking {
-                isSpringReboundingDuringGesture = false
-                spring.snap(to: 1.0)
-            }
+            isSpringReboundingDuringGesture = false
+            spring.snap(to: 1.0)
             return isTracking
         }
         if isTracking {
