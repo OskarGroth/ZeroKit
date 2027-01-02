@@ -826,6 +826,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let lockOuterTimeMachineChrome = (activeTab == .timeMachine && !lab12TimeMachine.temporalVortexEnabled && !showEraScrubber && eraProgress >= AppleUIEra.identityThreshold)
         if lockOuterTimeMachineChrome {
             let modernBg = activeTheme.resolvePalette(isLight: isLightMode, reduceTransparency: ctx.reduceTransparency, increaseContrast: ctx.increaseContrast).canvasBg
+            ctx.lockModernOuterBackdrop = true
             ctx.backdropAuxParams.x = 0.0
             ctx.backdrop.baseColor = modernBg
             ctx.clearColor = modernBg

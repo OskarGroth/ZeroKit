@@ -2746,6 +2746,7 @@ struct ShowcaseLiquidFieldOut {
     float2 uvScale;
     float2 invRes;
     float2 pixelPos;
+    float2 targetOriginPx [[flat]];
     float2 localClipPos;
     float4 rect;
     float4 clipRect;
@@ -2817,6 +2818,7 @@ vertex ShowcaseLiquidFieldOut eraLiquidFieldVertex(
     out.uvScale = frame.uvScale;
     out.invRes = frame.uvScale / resolution;
     out.pixelPos = pixelPos;
+    out.targetOriginPx = (frame.targetRectPx.z > 0.5 && frame.targetRectPx.w > 0.5) ? frame.targetRectPx.xy : float2(0.0);
     out.localClipPos = localClipPos;
     out.rect = inst.rect;
     out.clipRect = inst.clipRect;
@@ -2833,7 +2835,7 @@ fragment float4 eraLiquidFieldFragment(
     constant ShowcaseLiquidFieldUniforms& liquidField [[buffer(0)]],
     constant ShowcaseFrameUniforms& ext [[buffer(3)]]
 ) {
-    if (isClippedDual(in.position.xy, in.localClipPos, in.clipRect)) {
+    if (isClippedDual(in.position.xy + in.targetOriginPx, in.localClipPos, in.clipRect)) {
         discard_fragment();
     }
     constexpr sampler s(address::clamp_to_edge, filter::linear);

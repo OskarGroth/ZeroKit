@@ -144,7 +144,7 @@ public struct StagePerspective3D: Equatable, Sendable {
 }
 
 /// Showcase-owned GPU uniform payload bound at `buffer(3)` by `Compositor` when `ShowcaseShaders` is active.
-/// Keeps `ZeroKitCore`'s `UIFrameUniformsGPU` at 32 bytes with zero Showcase/TimeMachine/Stage3D fields.
+/// Keeps `ZeroKitCore`'s `UIFrameUniformsGPU` at 80 bytes with zero Showcase/TimeMachine/Stage3D fields.
 public struct ShowcaseFrameUniformsGPU: Sendable {
     public var eraAux: SIMD4<Float>     // x = retro (5 - eraProgress), y = timeline.rawValue, z = eraProgress, w = 0
     public var stage3D0: SIMD4<Float>   // centerPx.xy, perspDistPx, scaleFactor

@@ -565,6 +565,9 @@ fragment float4 liquidFieldFragment(
             if (edrBoost10 > 0.001) {
                 col = min(col + float3((lkS + lfS + menRim) * gs * edrBoost10), float3(32.0));
             }
+            if (in.tintColor.a > 0.001) {
+                col = mix(col, in.tintColor.rgb, saturate(in.tintColor.a));
+            }
         }
     }
 

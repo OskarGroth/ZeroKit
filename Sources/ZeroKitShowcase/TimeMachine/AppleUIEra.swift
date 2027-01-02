@@ -680,6 +680,7 @@ private final class AppleEraFrameState {
     var suspendDepth: Int = 0
     var excluded = EraExcludedSpans()
     var postEmitApplied: Bool = false
+    var lockModernOuterBackdrop: Bool = false
 
     init(frameGeneration: UInt64, eraProgress: Float, timeline: AppleUIEraTimeline) {
         self.frameGeneration = frameGeneration
@@ -996,7 +997,7 @@ internal extension RenderContext {
 
             disableFastUIPaths = true
             auditSkipContrastCheck = true
-            backdropAuxParams = SIMD2<Float>(retro, timeline.rawValue)
+            backdropAuxParams = SIMD2<Float>(state.lockModernOuterBackdrop ? 0.0 : retro, timeline.rawValue)
         } else {
             // Even in modern 2026 mode, route Showcase procedural-art cards (mediaMode > 2.5) through ShowcasePipelines.eraMediaCard
             // so all 8 Showcase procedural art archetypes render identically without popping at eraProgress = 4.99.
@@ -1113,6 +1114,16 @@ public extension RenderContext {
             clearColor = palette.canvasBg
             backdropAuxParams = .zero
             ensureShowcasePreFinishRegistered()
+        }
+    }
+
+    /// Locks the outer window backdrop to modern 2026 styling even while an embedded historical era is active.
+    var lockModernOuterBackdrop: Bool {
+        get { currentEraState?.lockModernOuterBackdrop ?? false }
+        set {
+            if let state = currentEraState {
+                state.lockModernOuterBackdrop = newValue
+            }
         }
     }
 

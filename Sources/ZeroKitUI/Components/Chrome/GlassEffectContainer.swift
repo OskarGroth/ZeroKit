@@ -95,11 +95,14 @@ public enum GlassEffectContainer {
             )
         ]
 
+        let resolvedFrost: Float = tint.map { max(0.0, min(1.0, $0.w)) } ?? (ctx.reduceTransparency ? 1.0 : 0.10)
         ctx.addLiquidField(
             boundsPt: bounds,
             shapes: shapes,
             smoothKPt: bridgeK,
-            frost: 0.20,
+            frost: resolvedFrost,
+            tint: tint,
+            strength: ctx.themeGlassStrength(1.0),
             clipPt: clipPt,
             layer: layer
         )

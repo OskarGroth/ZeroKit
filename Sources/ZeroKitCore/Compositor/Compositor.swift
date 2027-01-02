@@ -92,6 +92,7 @@ public final class Compositor {
     private var bucketSizePx: (Int, Int) = (0, 0)
     private var activeOffscreenPx: (Int, Int) = (0, 0)
     private var sceneTex: MTLTexture?
+    private var sharpSceneSnapshotTex: MTLTexture?
     private var externalSceneTex: MTLTexture?
     private var depthTex: MTLTexture?
     private var glassMipTex: MTLTexture?
@@ -118,6 +119,7 @@ public final class Compositor {
     /// (`sceneTex`, `depthTex`, `glassMipTex`, `cachedOffscreenDstTex`). Drops to `0` after `releaseOffscreenTargets()`.
     public var offscreenTargetAllocatedBytes: Int {
         (sceneTex?.allocatedSize ?? 0)
+            + (sharpSceneSnapshotTex?.allocatedSize ?? 0)
             + (externalSceneTex?.allocatedSize ?? 0)
             + (depthTex?.allocatedSize ?? 0)
             + (glassMipTex?.allocatedSize ?? 0)
@@ -183,6 +185,7 @@ public final class Compositor {
 
     private func releaseOffscreenTargetsLocked() {
         sceneTex = nil
+        sharpSceneSnapshotTex = nil
         externalSceneTex = nil
         depthTex = nil
         glassMipTex = nil
@@ -426,6 +429,7 @@ public final class Compositor {
     private func markOffscreenTargetsVolatileLocked() {
         if !offscreenTargetsVolatile {
             _ = sceneTex?.setPurgeableState(.volatile)
+            _ = sharpSceneSnapshotTex?.setPurgeableState(.volatile)
             _ = externalSceneTex?.setPurgeableState(.volatile)
             _ = glassMipTex?.setPurgeableState(.volatile)
             _ = depthTex?.setPurgeableState(.volatile)
@@ -472,9 +476,13 @@ public final class Compositor {
         if offscreenTargetsVolatile {
             offscreenTargetsVolatile = false
             let sPrev = sceneTex?.setPurgeableState(.nonVolatile)
+            let snapPrev = sharpSceneSnapshotTex?.setPurgeableState(.nonVolatile)
             let extPrev = externalSceneTex?.setPurgeableState(.nonVolatile)
             let gPrev = glassMipTex?.setPurgeableState(.nonVolatile)
             let dPrev = depthTex?.setPurgeableState(.nonVolatile)
+            if snapPrev == .empty {
+                sharpSceneSnapshotTex = nil
+            }
             if extPrev == .empty {
                 externalSceneTex = nil
             }
@@ -569,9 +577,13 @@ public final class Compositor {
         if offscreenTargetsVolatile {
             offscreenTargetsVolatile = false
             let sPrev = sceneTex?.setPurgeableState(.nonVolatile)
+            let snapPrev = sharpSceneSnapshotTex?.setPurgeableState(.nonVolatile)
             let extPrev = externalSceneTex?.setPurgeableState(.nonVolatile)
             let gPrev = glassMipTex?.setPurgeableState(.nonVolatile)
             let dPrev = depthTex?.setPurgeableState(.nonVolatile)
+            if snapPrev == .empty {
+                sharpSceneSnapshotTex = nil
+            }
             if extPrev == .empty {
                 externalSceneTex = nil
             }
@@ -1442,7 +1454,7 @@ public final class Compositor {
                 let bytes = !pass.extensionBytes.isEmpty
                     ? pass.extensionBytes
                     : (resources.hasShaderOverride ? [UInt8](repeating: 0, count: 64) : [])
-                bindUniformBytes(bytes, on: enc, vertexIndex: 3, fragmentIndex: 3)
+                guard bindUniformBytes(bytes, on: enc, vertexIndex: 3, fragmentIndex: 3) else { continue }
                 for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
                     let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
                     enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
@@ -1457,7 +1469,7 @@ public final class Compositor {
                 let bytes = !pass.extensionBytes.isEmpty
                     ? pass.extensionBytes
                     : (resources.hasShaderOverride ? [UInt8](repeating: 0, count: 64) : [])
-                bindUniformBytes(bytes, on: enc, vertexIndex: 3, fragmentIndex: 3)
+                guard bindUniformBytes(bytes, on: enc, vertexIndex: 3, fragmentIndex: 3) else { continue }
                 for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
                     let targetVib: GlyphVibrancy = pass.vibrancy ?? batch.vibrancy
                     if activeVibrancy != targetVib {
@@ -1480,24 +1492,51 @@ public final class Compositor {
     /// Binds arbitrary-sized uniform bytes to vertex and/or fragment buffer indices,
     /// using inline `set*Bytes` up to Metal's 4,096-byte limit and a `.storageModeShared` `MTLBuffer`
     /// above 4,096 bytes so oversized payloads never violate Metal API validation.
+    /// Returns `false` if allocation fails or exceeds `device.maxBufferLength` so callers skip the draw safely.
     @inline(__always)
+    @discardableResult
     private func bindUniformBytes(
         _ bytes: [UInt8],
         on enc: MTLRenderCommandEncoder,
         vertexIndex: Int? = nil,
         fragmentIndex: Int? = nil
-    ) {
-        guard !bytes.isEmpty else { return }
-        bytes.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
+    ) -> Bool {
+        guard !bytes.isEmpty else { return true }
+        guard bytes.count <= device.maxBufferLength else { return false }
+        return bytes.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
             if raw.count <= 4096 {
                 if let vi = vertexIndex { enc.setVertexBytes(base, length: raw.count, index: vi) }
                 if let fi = fragmentIndex { enc.setFragmentBytes(base, length: raw.count, index: fi) }
-            } else if let buf = device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared) {
-                if let vi = vertexIndex { enc.setVertexBuffer(buf, offset: 0, index: vi) }
-                if let fi = fragmentIndex { enc.setFragmentBuffer(buf, offset: 0, index: fi) }
+                return true
             }
+            guard let buf = device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared) else {
+                return false
+            }
+            if let vi = vertexIndex { enc.setVertexBuffer(buf, offset: 0, index: vi) }
+            if let fi = fragmentIndex { enc.setFragmentBuffer(buf, offset: 0, index: fi) }
+            return true
         }
+    }
+
+    private func ensureSharpSceneSnapshot(matching source: MTLTexture) -> MTLTexture? {
+        if let existing = sharpSceneSnapshotTex,
+           existing.width == source.width,
+           existing.height == source.height,
+           existing.pixelFormat == source.pixelFormat {
+            return existing
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: source.pixelFormat,
+            width: source.width,
+            height: source.height,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead]
+        desc.storageMode = .private
+        let created = device.makeTexture(descriptor: desc)
+        sharpSceneSnapshotTex = created
+        return created
     }
 
     // MARK: - Core Multi-Pass Frame Graph
@@ -2243,62 +2282,97 @@ public final class Compositor {
         // Pass 1.25b & Pass 1.5b (`.afterGlassChrome` pockets): Bake Layer 3 (including any lifted lenses!)
         // into `sTex`, rebuild `activeGlassMip`, then bake `.afterGlassChrome` pockets into `sTex`.
         if !afterGlassPockets.isEmpty {
+            let l3Idx = RenderLayer.glassChrome.rawValue
+            let layer3NeedsSharpScene = scene.needsSharpSceneTexture
+                || (l3Idx < scene.layerUI.count
+                    && scene.layerUI[l3Idx].contains(where: { $0.params0.z > 6.5 && $0.params0.z < 7.5 && $0.params2.y < 0.5 }))
             if scene.needsBlurPyramid, scene.externalGlassBackdropTexture == nil, scene.cutouts.isEmpty {
-                if layerHasGeometry(RenderLayer.glassChrome.rawValue) {
-                    let l3Pass = makeLoadRenderPass(texture: sTex)
-                    if let l3Enc = cmdBuf.makeRenderCommandEncoder(descriptor: l3Pass) {
-                        l3Enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
-                        if let l3Plan = hostLiftPlans[RenderLayer.glassChrome.rawValue] {
-                            drawCalls += encodeLayer(
-                                enc: l3Enc,
-                                layerIdx: RenderLayer.glassChrome.rawValue,
-                                scene: scene,
-                                staging: staging,
-                                res: res,
-                                uvScale: uvScale,
-                                glassMipTex: activeGlassMip,
-                                // Never bind `sTex` as texture(1) while `sTex` is the active render target!
-                                sceneTex: activeGlassMip,
-                                pixelFormat: sceneFmt,
-                                skipUIIndices: l3Plan.allDeferredSet,
-                                deferredLiftIndices: l3Plan.wholeLayerPlan?.deferredLensIndices ?? [],
-                                lensBackdropTex: l3Plan.wholeLayerPlan?.lensTex,
-                                lensBackdropRectPx: l3Plan.wholeLayerPlan?.backdropRectPx ?? .zero,
-                                lensBackdropValidPx: l3Plan.wholeLayerPlan?.backdropValidPx ?? .zero,
-                                orderedSliceLiftPlans: l3Plan.slicePlans.isEmpty ? nil : l3Plan.slicePlans
+                var canBakeAfterPockets = true
+                if layerHasGeometry(l3Idx) {
+                    // Never bind `sTex` as texture(1)/texture(11) while `sTex` is the active render target!
+                    // When Layer 3 contains any `requestsSharpSceneTexture` custom quad, preserve a full-res
+                    // GPU blit snapshot of `sTex` beforehand so slot 11 honors the sharp-scene contract 1:1.
+                    var l3SceneTex: MTLTexture = activeGlassMip
+                    if layer3NeedsSharpScene {
+                        if let snap = ensureSharpSceneSnapshot(matching: sTex),
+                           let bEnc = cmdBuf.makeBlitCommandEncoder() {
+                            bEnc.copy(
+                                from: sTex,
+                                sourceSlice: 0,
+                                sourceLevel: 0,
+                                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                                sourceSize: MTLSize(width: pxW, height: pxH, depth: 1),
+                                to: snap,
+                                destinationSlice: 0,
+                                destinationLevel: 0,
+                                destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
                             )
+                            bEnc.endEncoding()
+                            l3SceneTex = snap
                         } else {
-                            drawCalls += encodeLayer(
-                                enc: l3Enc,
-                                layerIdx: RenderLayer.glassChrome.rawValue,
-                                scene: scene,
-                                staging: staging,
-                                res: res,
-                                uvScale: uvScale,
-                                glassMipTex: activeGlassMip,
-                                sceneTex: activeGlassMip,
-                                pixelFormat: sceneFmt
-                            )
+                            canBakeAfterPockets = false
                         }
-                        l3Enc.endEncoding()
-                        bakedGlassChromeIntoSceneTex = true
+                    }
+                    if canBakeAfterPockets {
+                        let l3Pass = makeLoadRenderPass(texture: sTex)
+                        if let l3Enc = cmdBuf.makeRenderCommandEncoder(descriptor: l3Pass) {
+                            l3Enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+                            if let l3Plan = hostLiftPlans[l3Idx] {
+                                drawCalls += encodeLayer(
+                                    enc: l3Enc,
+                                    layerIdx: l3Idx,
+                                    scene: scene,
+                                    staging: staging,
+                                    res: res,
+                                    uvScale: uvScale,
+                                    glassMipTex: activeGlassMip,
+                                    sceneTex: l3SceneTex,
+                                    pixelFormat: sceneFmt,
+                                    skipUIIndices: l3Plan.allDeferredSet,
+                                    deferredLiftIndices: l3Plan.wholeLayerPlan?.deferredLensIndices ?? [],
+                                    lensBackdropTex: l3Plan.wholeLayerPlan?.lensTex,
+                                    lensBackdropRectPx: l3Plan.wholeLayerPlan?.backdropRectPx ?? .zero,
+                                    lensBackdropValidPx: l3Plan.wholeLayerPlan?.backdropValidPx ?? .zero,
+                                    orderedSliceLiftPlans: l3Plan.slicePlans.isEmpty ? nil : l3Plan.slicePlans
+                                )
+                            } else {
+                                drawCalls += encodeLayer(
+                                    enc: l3Enc,
+                                    layerIdx: l3Idx,
+                                    scene: scene,
+                                    staging: staging,
+                                    res: res,
+                                    uvScale: uvScale,
+                                    glassMipTex: activeGlassMip,
+                                    sceneTex: l3SceneTex,
+                                    pixelFormat: sceneFmt
+                                )
+                            }
+                            l3Enc.endEncoding()
+                            bakedGlassChromeIntoSceneTex = true
 
-                        let rebuilt = encodeAppleBlurPyramid(
-                            cmdBuf: cmdBuf,
-                            sceneTex: sTex,
-                            glassMipTex: gMip,
-                            mipViews: glassMipViews,
-                            uvOrigin: .zero,
-                            uvScale: SIMD2<Float>(1.0, 1.0),
-                            srcMaxUV: uvScale,
-                            mipMaxUV: uvScale,
-                            opaqueBgRGB: .zero
-                        )
-                        drawCalls += rebuilt.draws
-                        if rebuilt.valid { blurPyramidPasses += 1 }
-                        activeGlassMip = rebuilt.valid ? gMip : resources.fallbackTexture
+                            let rebuilt = encodeAppleBlurPyramid(
+                                cmdBuf: cmdBuf,
+                                sceneTex: sTex,
+                                glassMipTex: gMip,
+                                mipViews: glassMipViews,
+                                uvOrigin: .zero,
+                                uvScale: SIMD2<Float>(1.0, 1.0),
+                                srcMaxUV: uvScale,
+                                mipMaxUV: uvScale,
+                                opaqueBgRGB: .zero
+                            )
+                            drawCalls += rebuilt.draws
+                            if rebuilt.valid { blurPyramidPasses += 1 }
+                            activeGlassMip = rebuilt.valid ? gMip : resources.fallbackTexture
+                        } else {
+                            canBakeAfterPockets = false
+                        }
                     }
                 }
+                if !canBakeAfterPockets {
+                    fallbackAfterPockets.append(contentsOf: afterGlassPockets)
+                } else {
                 var needsAfterPocketBlurRefresh = false
                 for pocket in afterGlassPockets {
                     let resPocket = encodeScrollPocketIntoSceneTex(pocket)
@@ -2333,6 +2407,7 @@ public final class Compositor {
                     drawCalls += refreshed.draws
                     if refreshed.valid { blurPyramidPasses += 1 }
                     activeGlassMip = refreshed.valid ? gMip : resources.fallbackTexture
+                }
                 }
             } else {
                 fallbackAfterPockets.append(contentsOf: afterGlassPockets)
@@ -2627,7 +2702,9 @@ public final class Compositor {
             return nil
         }()
         if let extBytes {
-            bindUniformBytes(extBytes, on: enc, vertexIndex: 3, fragmentIndex: 3)
+            guard bindUniformBytes(extBytes, on: enc, vertexIndex: 3, fragmentIndex: 3) else {
+                return draws
+            }
         }
 
         // 1. UI Surfaces helper (dispatches focused low-register PSOs: solid, calibrated liquid glass, and general UI)
@@ -2793,7 +2870,10 @@ public final class Compositor {
                         enc.setFragmentTexture(glassMipTex, index: 10)
                         enc.setFragmentTexture(sceneTex, index: 11)
                         if let uBytes = first.fragmentUniforms, !uBytes.isEmpty {
-                            bindUniformBytes(uBytes, on: enc, fragmentIndex: 0)
+                            guard bindUniformBytes(uBytes, on: enc, fragmentIndex: 0) else {
+                                i = j
+                                continue
+                            }
                         }
                     }
                     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: j - i)

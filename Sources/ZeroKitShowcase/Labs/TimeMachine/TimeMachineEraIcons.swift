@@ -197,7 +197,16 @@ public extension RenderContext {
             params3: SIMD4<Float>(0, reflectionFade, nearestSampling ? 1.0 : 0.0, scale),
             params4: SIMD4<Float>(0, invert1Bit ? 1.0 : 0.0, 0, 0)
         )
-        appendQuadCommand(TexturedQuadDrawCommand(instance: inst, rgbaTexture: texture), layer: layer)
+        let eraUniforms = [UInt8](repeating: 0, count: 16)
+        appendQuadCommand(
+            TexturedQuadDrawCommand(
+                instance: inst,
+                rgbaTexture: texture,
+                customPipeline: ShowcasePipelines.eraMediaCard,
+                fragmentUniforms: eraUniforms
+            ),
+            layer: layer
+        )
     }
 
     /// Showcase-only single-pass dual-texture GPU morphological icon morph (`mediaMode == 5.0`),
@@ -231,6 +240,16 @@ public extension RenderContext {
             params3: SIMD4<Float>(0, reflectionFade, nearestA ? 1.0 : 0.0, scale),
             params4: SIMD4<Float>(invertB ? 1.0 : 0.0, invertA ? 1.0 : 0.0, nearestB ? 1.0 : 0.0, 0)
         )
-        appendQuadCommand(TexturedQuadDrawCommand(instance: inst, rgbaTexture: textureA, videoYTexture: textureB), layer: layer)
+        let eraUniforms = [UInt8](repeating: 0, count: 16)
+        appendQuadCommand(
+            TexturedQuadDrawCommand(
+                instance: inst,
+                rgbaTexture: textureA,
+                videoYTexture: textureB,
+                customPipeline: ShowcasePipelines.eraMediaCard,
+                fragmentUniforms: eraUniforms
+            ),
+            layer: layer
+        )
     }
 }

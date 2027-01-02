@@ -159,6 +159,8 @@ public extension RenderContext {
         shapes: [(centerPt: SIMD2<Float>, halfSizePt: SIMD2<Float>, radiusPt: Float, angleRad: Float)],
         smoothKPt: Float = 44.0,
         frost: Float = 0.18,
+        tint: SIMD4<Float>? = nil,
+        strength: Float = 1.0,
         ripples: [(centerPt: SIMD2<Float>, age: Float, amplitude: Float)] = [],
         edrSpecularBoost: Float = 0.0,
         opacity: Float = 1.0,
@@ -197,12 +199,13 @@ public extension RenderContext {
         if rN > 2 { lf.ripple2 = SIMD4<Float>(ripples[2].centerPt.x - originPt.x, ripples[2].centerPt.y - originPt.y, ripples[2].age, ripples[2].amplitude) }
 
         let bytes = withUnsafeBytes(of: &lf) { Array($0) }
+        let clampedStrength = strength.isFinite ? max(0.0, min(2.0, strength)) : 1.0
         addCustomQuad(
             pipeline: ZeroKitUIPipelines.liquidField,
             rectPt: boundsPt,
-            tint: SIMD4<Float>(1, 1, 1, clampedFrost),
+            tint: tint ?? .zero,
             params0: SIMD4<Float>(0, 0, 0, opacity),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 1.0, time, scale),
+            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, clampedStrength, time, scale),
             params2: SIMD4<Float>(reduceTransparency ? 1.0 : 0.0, 0, min(16.0, max(0, edrSpecularBoost)), 0),
             fragmentUniforms: bytes,
             requestsGlassBackdrop: !reduceTransparency,

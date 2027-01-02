@@ -1538,4 +1538,186 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         let iosBad = try runCLI(["ios", "not-a-subcommand"])
         XCTAssertNotEqual(iosBad.status, 0)
     }
+
+    // MARK: - 11. Astra Audit Regressions (Time Machine Icon Morph, Sharp Scene + After-Glass Pocket, Large Uniforms, GlassEffectContainer & Outer Backdrop Lock)
+
+    @MainActor
+    func testTimeMachineIconMorphInversionAndOuterBackdropLock() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let pool = try CompositorSharedResources.makeIsolated(for: device, shaderOverride: ShowcaseShaderSource.libraryOverride)
+        let comp = try Compositor(resources: pool)
+
+        func makeSolidTex(r: UInt8, g: UInt8, b: UInt8, a: UInt8 = 255) throws -> MTLTexture {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 16, height: 16, mipmapped: false)
+            desc.usage = [.shaderRead]
+            let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+            var pixels = [UInt8](repeating: 0, count: 16 * 16 * 4)
+            for i in stride(from: 0, to: pixels.count, by: 4) {
+                pixels[i] = r; pixels[i + 1] = g; pixels[i + 2] = b; pixels[i + 3] = a
+            }
+            tex.replace(region: MTLRegionMake2D(0, 0, 16, 16), mipmapLevel: 0, withBytes: pixels, bytesPerRow: 16 * 4)
+            return tex
+        }
+
+        let redTex = try makeSolidTex(r: 235, g: 30, b: 30)
+        let blueTex = try makeSolidTex(r: 30, g: 40, b: 235)
+        let blackTex = try makeSolidTex(r: 10, g: 10, b: 10)
+
+        func sampleCenterRGB(_ img: CGImage) -> (r: Int, g: Int, b: Int) {
+            let w = img.width, h = img.height
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+            rgba.withUnsafeMutableBytes { buf in
+                if let base = buf.baseAddress,
+                   let cg = CGContext(data: base, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                    cg.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+                }
+            }
+            let off = ((h / 2) * w + (w / 2)) * 4
+            return (Int(rgba[off]), Int(rgba[off + 1]), Int(rgba[off + 2]))
+        }
+
+        func renderMorph(_ t: Float) throws -> (r: Int, g: Int, b: Int) {
+            let ctx = RenderContext(atlas: pool.atlas)
+            ctx.beginFrame(viewportPt: CGSize(width: 120, height: 120), scale: 1.0, isLightMode: false, time: 0)
+            ctx.backdrop.style = .solid
+            ctx.backdrop.baseColor = SIMD4<Float>(0, 0, 0, 1)
+            ctx.addMorphingIconSprite(CGRect(x: 20, y: 20, width: 80, height: 80), textureA: redTex, textureB: blueTex, morphT: t, layer: .overlay)
+            let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+            return sampleCenterRGB(img)
+        }
+
+        let px0 = try renderMorph(0.0)
+        let pxMid = try renderMorph(0.5)
+        let px1 = try renderMorph(1.0)
+        XCTAssertGreaterThan(px0.r, 180, "morphT=0 must sample texture A (red), got \(px0)")
+        XCTAssertLessThan(px0.b, 80, "morphT=0 must stay red, got \(px0)")
+        XCTAssertGreaterThan(pxMid.r, 60, "morphT=0.5 must blend texture A and B, got \(pxMid)")
+        XCTAssertGreaterThan(pxMid.b, 60, "morphT=0.5 must blend texture A and B, got \(pxMid)")
+        XCTAssertGreaterThan(px1.b, 180, "morphT=1 must sample texture B (blue), got \(px1)")
+        XCTAssertLessThan(px1.r, 80, "morphT=1 must stay blue, got \(px1)")
+
+        // Selected 1984 1-bit icon inversion must invert dark icon pixels to bright white!
+        let invCtx = RenderContext(atlas: pool.atlas)
+        invCtx.beginFrame(viewportPt: CGSize(width: 120, height: 120), scale: 1.0, isLightMode: false, time: 0)
+        invCtx.backdrop.style = .solid
+        invCtx.backdrop.baseColor = SIMD4<Float>(0, 0, 0, 1)
+        invCtx.addShowcaseIconSprite(CGRect(x: 20, y: 20, width: 80, height: 80), texture: blackTex, invert1Bit: true, layer: .overlay)
+        let (invImg, _) = try comp.encodeOffscreen(scene: invCtx.finishScene())
+        let invPx = sampleCenterRGB(invImg)
+        XCTAssertGreaterThan(invPx.r, 200, "invert1Bit must invert black icon to white, got \(invPx)")
+
+        // Time Machine modern outer-backdrop lock must survive finishScene() post-emit hooks!
+        let lockCtx = RenderContext(atlas: pool.atlas)
+        lockCtx.beginFrame(viewportPt: CGSize(width: 320, height: 240), scale: 1.0, isLightMode: false, time: 0, eraProgress: 0.0, eraTimeline: .macOS)
+        lockCtx.lockModernOuterBackdrop = true
+        lockCtx.backdropAuxParams.x = 0.0
+        let lockedScene = lockCtx.finishScene()
+        XCTAssertEqual(lockedScene.backdrop.pad0, 0.0, accuracy: 1e-5, "lockModernOuterBackdrop must keep retro backdrop param at 0 through finishScene()")
+    }
+
+    @MainActor
+    func testAfterGlassPocketPreservesSharpSceneTextureLargeUniformsAndMorphTint() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let pool = try CompositorSharedResources.makeIsolated(for: device)
+        let comp = try Compositor(resources: pool)
+
+        // Custom quad shader that samples `sceneTex` at slot 11 and scales brightness by a large (>4096 B) uniform table!
+        let msl = ZeroKitShaderSource.sharedHeaderAndMath + "\n" + #"""
+        struct ProbeOut {
+            float4 position [[position]];
+            float2 sampleUV;
+        };
+        vertex ProbeOut sharpProbeVertex(
+            uint vid [[vertex_id]],
+            uint iid [[instance_id]],
+            const device TexturedQuadInstance* instances [[buffer(0)]],
+            constant UIFrameUniforms& frame [[buffer(1)]]
+        ) {
+            constexpr float2 kC[6] = {
+                float2(0,0), float2(1,0), float2(0,1),
+                float2(1,0), float2(1,1), float2(0,1)
+            };
+            TexturedQuadInstance inst = instances[iid];
+            float2 px = inst.rect.xy + kC[vid] * inst.rect.zw;
+            float2 res = max(frame.resolution, float2(1.0));
+            ProbeOut out;
+            out.position = float4(zkScreenPxToTargetNDC(px, res, frame), 0.0, 1.0);
+            out.sampleUV = (px / res) * frame.uvScale;
+            return out;
+        }
+        fragment float4 sharpProbeFragment(
+            ProbeOut in [[stage_in]],
+            constant float4* bigLUT [[buffer(0)]],
+            texture2d<float> sceneTex [[texture(11)]]
+        ) {
+            constexpr sampler s(address::clamp_to_edge, filter::nearest);
+            float3 sc = sceneTex.sample(s, in.sampleUV).rgb;
+            return float4(saturate(sc * bigLUT[300].rgb), 1.0);
+        }
+        """#
+        let lib = try device.makeLibrary(source: msl, options: nil)
+        let probePipeline = CustomQuadPipeline(
+            label: "Test.SharpSceneProbe",
+            vertexFunction: "sharpProbeVertex",
+            fragmentFunction: "sharpProbeFragment",
+            libraryProvider: { _ in lib }
+        )
+
+        var bigLUT = [SIMD4<Float>](repeating: SIMD4<Float>(1, 1, 1, 1), count: 384) // 6,144 B > 4,096 B!
+        let lutBytes = bigLUT.withUnsafeMutableBytes { Array($0) }
+        XCTAssertGreaterThan(lutBytes.count, 4096)
+
+        let ctx = RenderContext(atlas: pool.atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 240, height: 240), scale: 1.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = .solid
+        ctx.backdrop.baseColor = SIMD4<Float>(0, 0, 0, 1)
+        // High-frequency 1-px vertical white/black stripe pattern in the lower region (y in 140..220)
+        for x in stride(from: 20, to: 220, by: 2) {
+            ctx.addRect(CGRect(x: x, y: 140, width: 1, height: 80), fill: SIMD4<Float>(1, 1, 1, 1), layer: .baseChrome)
+        }
+        // Top `.afterGlassChrome` scroll pocket + Layer 3 glass pill (forces Pass 1.25b Layer-3 bake into `sTex`!)
+        ctx.setScrollEdgePocket(edge: .top, barHeightPt: 40, pocketExtentPt: 56, intensity: 1.0, placement: .afterGlassChrome)
+        ctx.addLiquidGlass(CGRect(x: 20, y: 10, width: 100, height: 28), radiusPt: 14, layer: .glassChrome)
+        // Layer 3 custom quad requesting sharp sceneTex at slot 11 + >4096 B uniform buffer
+        ctx.addCustomQuad(
+            pipeline: probePipeline,
+            rectPt: CGRect(x: 20, y: 140, width: 200, height: 80),
+            fragmentUniforms: lutBytes,
+            requestsGlassBackdrop: false,
+            requestsSharpSceneTexture: true,
+            layer: .glassChrome
+        )
+        let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let w = img.width, h = img.height
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        rgba.withUnsafeMutableBytes { buf in
+            if let base = buf.baseAddress,
+               let cg = CGContext(data: base, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                cg.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+        }
+        // Adjacent columns x=60 (white stripe) and x=61 (black gap) at y=180 must preserve full-res contrast!
+        let whiteR = Int(rgba[(180 * w + 60) * 4])
+        let blackR = Int(rgba[(180 * w + 61) * 4])
+        XCTAssertGreaterThan(whiteR - blackR, 180, "Layer 3 requestsSharpSceneTexture under .afterGlassChrome pocket must receive sharp full-res sceneTex (got white=\(whiteR), black=\(blackR))")
+
+        // Verify GlassEffectContainer.drawMorph preserves tint, themeGlassStrength, and sharp-scene request for clear morphs!
+        let mCtx = RenderContext(atlas: pool.atlas)
+        mCtx.beginFrame(viewportPt: CGSize(width: 240, height: 120), scale: 2.0, isLightMode: false, time: 0)
+        let customTint = SIMD4<Float>(0.2, 0.5, 0.9, 0.08)
+        GlassEffectContainer.drawMorph(
+            into: mCtx,
+            from: .init(rectPt: CGRect(x: 20, y: 30, width: 44, height: 44)),
+            to: .init(rectPt: CGRect(x: 80, y: 30, width: 120, height: 44)),
+            progress: 0.5,
+            tint: customTint
+        )
+        let mScene = mCtx.finishScene()
+        let morphQuad = try XCTUnwrap(mScene.layerQuads[RenderLayer.glassChrome.rawValue].first)
+        XCTAssertEqual(morphQuad.instance.tintColor.x, customTint.x, accuracy: 1e-4)
+        XCTAssertEqual(morphQuad.instance.tintColor.w, customTint.w, accuracy: 1e-4)
+        XCTAssertTrue(morphQuad.requestsSharpSceneTexture, "Clear morph (tint.w < 0.125) must request sharp scene texture")
+    }
 }
