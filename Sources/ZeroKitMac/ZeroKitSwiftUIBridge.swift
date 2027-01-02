@@ -79,18 +79,76 @@ public final class ZeroKitWindow: NSWindow {
     private var unifiedToolbarDelegate: ZeroKitEmptyUnifiedToolbarDelegate?
     private var isInterceptingTitlebarPointer: Bool = false
 
-    /// Controls whether macOS's native close/miniaturize/zoom traffic lights are visible.
+    // MARK: - Custom Window Chrome State (Zero NSToolbar + Native WindowServer Shadow & Rim)
+
+    /// Active custom chrome configuration (`nil` when using standard/unified toolbar AppKit chrome).
+    public var customChromeStyle: ZeroKitWindowChromeStyle? {
+        didSet {
+            guard customChromeStyle != oldValue else { return }
+            if customChromeStyle != nil {
+                installCustomChromeObserversIfNeeded()
+                applyCustomWindowShape()
+            } else {
+                teardownCustomChrome()
+            }
+            requestTopCanvasRender()
+        }
+    }
+
+    /// `true` when custom ZeroKit window chrome (`enableCustomWindowChrome(_:)`) is active.
+    public var hasCustomWindowChrome: Bool { customChromeStyle != nil }
+
+    /// Optional primary `ZeroKitCanvasView` hint used as a fallback if the topmost canvas cannot be discovered.
+    public weak var primaryCanvasView: ZeroKitCanvasView?
+
+    /// Live stoplight hover/press state owned by `ZeroKitWindow` in custom chrome mode so press-track-release
+    /// and inactive-window hover match native macOS without injecting stoplights into the keyboard Tab loop.
+    public private(set) var isStoplightGroupHovered: Bool = false
+    public private(set) var trackedStoplight: ZeroKitWindowStoplightKind?
+    public private(set) var isTrackedStoplightInside: Bool = false
+
+    private weak var titlebarDragBlocker: ZeroKitTitlebarDragBlockerView?
+    private weak var stoplightTrackingHost: ZeroKitStoplightHoverTrackingView?
+    private nonisolated(unsafe) var customChromeObservers: [NSObjectProtocol] = []
+    private var suppressNativeTitlebarDoubleClick: Bool = false
+    private var didPerformDragInEvent: Bool = false
+
+    /// Controls whether window close/miniaturize/zoom buttons (native in unified mode, or pure-Metal
+    /// in custom chrome mode) are visible.
     public var nativeWindowButtonsVisible: Bool = true {
         didSet {
             guard nativeWindowButtonsVisible != oldValue else { return }
-            let alpha: CGFloat = nativeWindowButtonsVisible ? 1.0 : 0.0
-            for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-                if let btn = standardWindowButton(btnType) {
-                    btn.alphaValue = alpha
-                    btn.isHidden = !nativeWindowButtonsVisible
+            if hasCustomWindowChrome {
+                syncCustomStoplightTrackingHost()
+                requestTopCanvasRender()
+            } else {
+                let alpha: CGFloat = nativeWindowButtonsVisible ? 1.0 : 0.0
+                for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                    if let btn = standardWindowButton(btnType) {
+                        btn.alphaValue = alpha
+                        btn.isHidden = !nativeWindowButtonsVisible
+                    }
                 }
             }
         }
+    }
+
+    /// `true` when pure-Metal custom stoplights should render and accept hits (hidden in Full Screen).
+    public var showsCustomStoplights: Bool {
+        guard let style = customChromeStyle else { return false }
+        return style.showsCustomStoplights && nativeWindowButtonsVisible && !styleMask.contains(.fullScreen)
+    }
+
+    /// Transparent backing lock while custom window chrome is active so embedded `ZeroKitCanvasView`
+    /// instances cannot paint an opaque solid background behind the continuous corner mask.
+    public override var isOpaque: Bool {
+        get { super.isOpaque }
+        set { super.isOpaque = hasCustomWindowChrome ? false : newValue }
+    }
+
+    public override var backgroundColor: NSColor! {
+        get { super.backgroundColor }
+        set { super.backgroundColor = hasCustomWindowChrome ? .clear : newValue }
     }
 
     /// Height in points of the top titlebar/toolbar interception band when `enableUnifiedToolbarChrome` is active.
@@ -117,6 +175,261 @@ public final class ZeroKitWindow: NSWindow {
         self.ensureTitlebarContainerAboveContent()
     }
 
+    deinit {
+        for observer in customChromeObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    /// Enables zero-`NSToolbar` custom window chrome with configurable continuous corners and pure-Metal
+    /// stoplights while retaining macOS's native active/inactive drop shadow, WindowServer specular outer
+    /// rim, outside-edge perimeter resize, `Window > Move & Resize` tiling, and Full Screen menu bar reveal.
+    public func enableCustomWindowChrome(_ style: ZeroKitWindowChromeStyle = .macOSUnified) {
+        if hasUnifiedToolbarChrome {
+            disableUnifiedToolbarChrome()
+        }
+        styleMask.insert(.fullSizeContentView)
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isMovable = true
+        isMovableByWindowBackground = false
+        acceptsMouseMovedEvents = true
+        if !collectionBehavior.contains(.fullScreenPrimary) && !collectionBehavior.contains(.fullScreenAuxiliary) {
+            collectionBehavior.insert(.fullScreenPrimary)
+        }
+        if customChromeStyle == style {
+            installCustomChromeObserversIfNeeded()
+            applyCustomWindowShape()
+        } else {
+            customChromeStyle = style
+        }
+    }
+
+    /// Disables custom window chrome and restores standard AppKit titlebar controls and opaque backing.
+    public func disableCustomWindowChrome() {
+        customChromeStyle = nil
+    }
+
+    /// Re-applies the continuous corner mask on `contentView.layer`, native titlebar visibility,
+    /// stoplight hover tracking area, and refreshes the native WindowServer drop shadow.
+    public func applyCustomWindowShape() {
+        guard let style = customChromeStyle else { return }
+        let isFS = styleMask.contains(.fullScreen)
+        let targetR: CGFloat = isFS ? 0 : style.cornerRadiusPt
+        super.isOpaque = false
+        super.backgroundColor = .clear
+        hasShadow = true
+        syncCustomNativeTitlebarVisibility()
+        if let cv = contentView {
+            cv.wantsLayer = true
+            if let layer = cv.layer {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.cornerRadius = targetR
+                layer.cornerCurve = .continuous
+                layer.masksToBounds = !isFS && targetR > 0
+                CATransaction.commit()
+            }
+        }
+        syncCustomStoplightTrackingHost()
+        invalidateShadow()
+    }
+
+    /// Returns the custom Metal stoplight frames in top-left window coordinates when custom stoplights
+    /// are visible, or `[]` when hidden or in Full Screen.
+    public func customStoplightFramesPt() -> [CGRect] {
+        guard showsCustomStoplights, let style = customChromeStyle else { return [] }
+        return style.stoplightFramesPt
+    }
+
+    /// Requests a redraw on the active topmost `ZeroKitCanvasView` (and `primaryCanvasView` if distinct).
+    public func requestTopCanvasRender(immediateWake: Bool = true) {
+        let top = activeTopCanvasView()
+        top?.requestRender(immediateWake: immediateWake)
+        if let primary = primaryCanvasView, primary !== top {
+            primary.requestRender(immediateWake: immediateWake)
+        }
+    }
+
+    private func installCustomChromeObserversIfNeeded() {
+        guard customChromeObservers.isEmpty else { return }
+        let nc = NotificationCenter.default
+        let names: [NSNotification.Name] = [
+            NSWindow.didEnterFullScreenNotification,
+            NSWindow.didExitFullScreenNotification,
+            NSWindow.didEndLiveResizeNotification
+        ]
+        for name in names {
+            let obs = nc.addObserver(forName: name, object: self, queue: .main) { [weak self] notif in
+                MainActor.assumeIsolated {
+                    guard let self, self.hasCustomWindowChrome else { return }
+                    if notif.name == NSWindow.didEndLiveResizeNotification {
+                        self.invalidateShadow()
+                    } else {
+                        self.applyCustomWindowShape()
+                        self.requestTopCanvasRender()
+                    }
+                }
+            }
+            customChromeObservers.append(obs)
+        }
+    }
+
+    private func teardownCustomChrome() {
+        for observer in customChromeObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        customChromeObservers.removeAll()
+        titlebarDragBlocker?.removeFromSuperview()
+        titlebarDragBlocker = nil
+        stoplightTrackingHost?.removeFromSuperview()
+        stoplightTrackingHost = nil
+        isStoplightGroupHovered = false
+        trackedStoplight = nil
+        isTrackedStoplightInside = false
+        if let cv = contentView, let layer = cv.layer {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.cornerRadius = 0
+            layer.masksToBounds = false
+            CATransaction.commit()
+        }
+        let alpha: CGFloat = nativeWindowButtonsVisible ? 1.0 : 0.0
+        for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+            if let btn = standardWindowButton(btnType) {
+                btn.alphaValue = alpha
+                btn.isHidden = !nativeWindowButtonsVisible
+            }
+        }
+        super.isOpaque = true
+        super.backgroundColor = .windowBackgroundColor
+        ensureTitlebarContainerAboveContent()
+        invalidateShadow()
+    }
+
+    private func syncCustomNativeTitlebarVisibility() {
+        guard hasCustomWindowChrome else { return }
+        let shouldHideNative = !styleMask.contains(.fullScreen)
+        for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+            if let control = standardWindowButton(btn) {
+                if control.isHidden != shouldHideNative {
+                    control.isHidden = shouldHideNative
+                }
+                if !shouldHideNative && control.alphaValue < 0.99 {
+                    control.alphaValue = 1.0
+                }
+            }
+        }
+        guard let tbView = standardWindowButton(.closeButton)?.superview,
+              tbView !== contentView,
+              tbView !== contentView?.superview,
+              tbView.superview != nil else { return }
+
+        if shouldHideNative {
+            let blocker: ZeroKitTitlebarDragBlockerView
+            if let existing = titlebarDragBlocker, existing.superview === tbView {
+                blocker = existing
+            } else {
+                titlebarDragBlocker?.removeFromSuperview()
+                let created = ZeroKitTitlebarDragBlockerView(frame: tbView.bounds)
+                created.autoresizingMask = [.width, .height]
+                tbView.addSubview(created)
+                titlebarDragBlocker = created
+                blocker = created
+            }
+            if blocker.frame != tbView.bounds {
+                blocker.frame = tbView.bounds
+            }
+            if blocker.isHidden {
+                blocker.isHidden = false
+            }
+        } else {
+            titlebarDragBlocker?.isHidden = true
+        }
+    }
+
+    private func syncCustomStoplightTrackingHost() {
+        guard let cv = contentView, let style = customChromeStyle, showsCustomStoplights else {
+            if isStoplightGroupHovered { isStoplightGroupHovered = false }
+            stoplightTrackingHost?.removeFromSuperview()
+            stoplightTrackingHost = nil
+            return
+        }
+        let host: ZeroKitStoplightHoverTrackingView
+        if let existing = stoplightTrackingHost, existing.superview === cv {
+            host = existing
+        } else {
+            stoplightTrackingHost?.removeFromSuperview()
+            let created = ZeroKitStoplightHoverTrackingView(frame: .zero)
+            created.autoresizingMask = cv.isFlipped ? [.maxXMargin, .maxYMargin] : [.maxXMargin, .minYMargin]
+            created.onHoverChanged = { [weak self] inside in
+                guard let self else { return }
+                if self.isStoplightGroupHovered != inside {
+                    self.isStoplightGroupHovered = inside
+                    self.requestTopCanvasRender()
+                }
+            }
+            cv.addSubview(created)
+            stoplightTrackingHost = created
+            host = created
+        }
+        let groupTopLeft = style.stoplightGroupRectPt
+        let frameInCV: NSRect = cv.isFlipped
+            ? groupTopLeft
+            : NSRect(
+                x: groupTopLeft.minX,
+                y: cv.bounds.height - groupTopLeft.maxY,
+                width: groupTopLeft.width,
+                height: groupTopLeft.height
+            )
+        if host.frame != frameInCV {
+            host.frame = frameInCV
+        }
+    }
+
+    private func activeTopCanvasView() -> ZeroKitCanvasView? {
+        if let topmost = Self.findTopmostCanvasView(in: contentView) {
+            return topmost
+        }
+        if let primary = primaryCanvasView, primary.window === self, !primary.isHiddenOrHasHiddenAncestor {
+            return primary
+        }
+        return nil
+    }
+
+    private func topLeftWindowPoint(from eventLocationInWindow: NSPoint) -> CGPoint {
+        CGPoint(x: eventLocationInWindow.x, y: frame.height - eventLocationInWindow.y)
+    }
+
+    private func customStoplight(atTopLeftPoint pt: CGPoint) -> ZeroKitWindowStoplightKind? {
+        guard showsCustomStoplights, let style = customChromeStyle else { return nil }
+        let frames = style.stoplightFramesPt
+        for kind in ZeroKitWindowStoplightKind.allCases where frames[kind.rawValue].contains(pt) {
+            switch kind {
+            case .close where !styleMask.contains(.closable): continue
+            case .minimize where !styleMask.contains(.miniaturizable): continue
+            case .zoom where !styleMask.contains(.resizable) && !collectionBehavior.contains(.fullScreenPrimary): continue
+            default: return kind
+            }
+        }
+        return nil
+    }
+
+    private func activateCustomStoplight(_ kind: ZeroKitWindowStoplightKind, modifiers: NSEvent.ModifierFlags) {
+        let actionID: String
+        switch kind {
+        case .close: actionID = ZeroKitWindowStoplights.closeActionID
+        case .minimize: actionID = ZeroKitWindowStoplights.minimizeActionID
+        case .zoom: actionID = ZeroKitWindowStoplights.zoomActionID
+        }
+        var mods: KeyModifiers = []
+        if modifiers.contains(.option) { mods.insert(.option) }
+        if modifiers.contains(.shift) { mods.insert(.shift) }
+        if modifiers.contains(.command) { mods.insert(.command) }
+        if modifiers.contains(.control) { mods.insert(.control) }
+        _ = ZeroKitWindowStoplights.handleAction(actionID, window: self, modifiers: mods)
+    }
+
     /// Configures a full-bleed unified-toolbar macOS 26/27 window frame (empty `NSToolbar` with
     /// `toolbarStyle = .unified`, `showsBaselineSeparator = false`, transparent titlebar, hidden title,
     /// and `.fullSizeContentView`) while intercepting clicks/double-clicks in the top `bandHeightPt`
@@ -126,6 +439,9 @@ public final class ZeroKitWindow: NSWindow {
         bandHeightPt: CGFloat = 52,
         toolbarIdentifier: NSToolbar.Identifier = NSToolbar.Identifier("ZeroKitUnifiedToolbar")
     ) {
+        if hasCustomWindowChrome {
+            disableCustomWindowChrome()
+        }
         styleMask.insert(.fullSizeContentView)
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
@@ -146,8 +462,51 @@ public final class ZeroKitWindow: NSWindow {
 
     public override var contentView: NSView? {
         didSet {
-            ensureTitlebarContainerAboveContent()
+            if hasCustomWindowChrome {
+                applyCustomWindowShape()
+            } else {
+                ensureTitlebarContainerAboveContent()
+            }
         }
+    }
+
+    public override func layoutIfNeeded() {
+        super.layoutIfNeeded()
+        if hasCustomWindowChrome {
+            syncCustomNativeTitlebarVisibility()
+        }
+    }
+
+    public override func performZoom(_ sender: Any?) {
+        if suppressNativeTitlebarDoubleClick { return }
+        super.performZoom(sender)
+    }
+
+    public override func zoom(_ sender: Any?) {
+        if suppressNativeTitlebarDoubleClick { return }
+        super.zoom(sender)
+    }
+
+    public override func performMiniaturize(_ sender: Any?) {
+        if suppressNativeTitlebarDoubleClick { return }
+        super.performMiniaturize(sender)
+    }
+
+    public override func miniaturize(_ sender: Any?) {
+        if suppressNativeTitlebarDoubleClick { return }
+        super.miniaturize(sender)
+    }
+
+    public override func deminiaturize(_ sender: Any?) {
+        super.deminiaturize(sender)
+        if hasCustomWindowChrome {
+            applyCustomWindowShape()
+        }
+    }
+
+    public override func performDrag(with event: NSEvent) {
+        didPerformDragInEvent = true
+        super.performDrag(with: event)
     }
 
     /// Keeps AppKit's `NSTitlebarContainerView` both frontmost in `NSThemeFrame.subviews` (for mouse
@@ -211,16 +570,116 @@ public final class ZeroKitWindow: NSWindow {
         return false
     }
 
+    public override func becomeKey() {
+        super.becomeKey()
+        if hasCustomWindowChrome { requestTopCanvasRender() }
+    }
+
     public override func resignKey() {
         isInterceptingTitlebarPointer = false
+        if trackedStoplight != nil {
+            trackedStoplight = nil
+            isTrackedStoplightInside = false
+        }
         super.resignKey()
+        if hasCustomWindowChrome { requestTopCanvasRender() }
+    }
+
+    public override func becomeMain() {
+        super.becomeMain()
+        if hasCustomWindowChrome { requestTopCanvasRender() }
+    }
+
+    public override func resignMain() {
+        super.resignMain()
+        if hasCustomWindowChrome { requestTopCanvasRender() }
     }
 
     public override func sendEvent(_ event: NSEvent) {
-        // AppKit's NSTitlebarContainerView sits above `contentView` across the top titlebar/toolbar band and
-        // intercepts clicks/double-clicks on Metal top-bar controls or open popovers into a window drag/zoom.
-        // Route the full mouseDown -> mouseDragged -> mouseUp lifecycle to `ZeroKitCanvasView` whenever an
-        // interactive Metal control or active modal owns the titlebar point, while preserving native traffic lights.
+        // Custom ZeroKit window chrome path (zero NSToolbar + pure-Metal stoplights + native shadow & rim).
+        if let style = customChromeStyle {
+            if let tracked = trackedStoplight {
+                let pt = topLeftWindowPoint(from: event.locationInWindow)
+                let frames = style.stoplightFramesPt
+                switch event.type {
+                case .leftMouseDragged:
+                    let inside = frames[tracked.rawValue].contains(pt)
+                    if inside != isTrackedStoplightInside {
+                        isTrackedStoplightInside = inside
+                        requestTopCanvasRender()
+                    }
+                    return
+                case .leftMouseUp:
+                    let inside = frames[tracked.rawValue].contains(pt)
+                    trackedStoplight = nil
+                    isTrackedStoplightInside = false
+                    requestTopCanvasRender()
+                    if inside {
+                        activateCustomStoplight(tracked, modifiers: event.modifierFlags)
+                    }
+                    return
+                default:
+                    break
+                }
+            }
+
+            switch event.type {
+            case .flagsChanged:
+                requestTopCanvasRender()
+
+            case .leftMouseDown:
+                let topLeftPt = topLeftWindowPoint(from: event.locationInWindow)
+                if let kind = customStoplight(atTopLeftPoint: topLeftPt) {
+                    trackedStoplight = kind
+                    isTrackedStoplightInside = true
+                    isStoplightGroupHovered = true
+                    requestTopCanvasRender()
+                    return
+                }
+
+                // Inactive click in the custom top bar: let AppKit natively activate & focus the window first.
+                // Empty titlebar drag regions accept first mouse via `ZeroKitCanvasView.acceptsFirstMouse(for:)`
+                // (with fallback to `performDrag` if a non-ZeroKit view sits on top); inactive toolbar buttons
+                // briefly guard `isMovable = false` around `super.sendEvent` so `NSThemeFrame` never moves the window.
+                if !isKeyWindow, event.clickCount == 1, let cv = activeTopCanvasView() {
+                    let pt = cv.convert(event.locationInWindow, from: nil)
+                    if pt.y >= 0 && pt.y <= style.topBarHeightPt {
+                        let isDragRegion = cv.activeModalMinZOrder == nil
+                            && !ZeroKitWindowStoplights.containsGroup(pointPt: pt, window: self)
+                            && (cv.controller?.isWindowDragRegion(pointPt: pt) ?? false)
+                        if isDragRegion {
+                            let originBefore = frame.origin
+                            didPerformDragInEvent = false
+                            super.sendEvent(event)
+                            if !didPerformDragInEvent && frame.origin == originBefore && (NSEvent.pressedMouseButtons & 1) != 0 {
+                                performDrag(with: event)
+                            }
+                            return
+                        } else {
+                            let prevMovable = isMovable
+                            isMovable = false
+                            defer { isMovable = prevMovable }
+                            super.sendEvent(event)
+                            return
+                        }
+                    }
+                }
+
+            case .leftMouseUp where event.clickCount >= 2 && !styleMask.contains(.fullScreen):
+                suppressNativeTitlebarDoubleClick = true
+                defer { suppressNativeTitlebarDoubleClick = false }
+                super.sendEvent(event)
+                return
+
+            default:
+                break
+            }
+
+            super.sendEvent(event)
+            return
+        }
+
+        // Legacy unified-toolbar interception path (NSToolbar + native traffic lights).
         if let cv = Self.findCanvasView(in: contentView) {
             if isInterceptingTitlebarPointer || cv.isTrackingButton {
                 if event.type == .leftMouseDragged {
@@ -260,6 +719,14 @@ public final class ZeroKitWindow: NSWindow {
             }
         }
         super.sendEvent(event)
+    }
+
+    private static func findTopmostCanvasView(in view: NSView?) -> ZeroKitCanvasView? {
+        guard let view, !view.isHidden else { return nil }
+        for sub in view.subviews.reversed() {
+            if let found = findTopmostCanvasView(in: sub) { return found }
+        }
+        return view as? ZeroKitCanvasView
     }
 
     private static func findCanvasView(in view: NSView?) -> ZeroKitCanvasView? {

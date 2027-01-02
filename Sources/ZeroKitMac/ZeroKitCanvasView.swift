@@ -660,12 +660,29 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public override var isFlipped: Bool { true }
     public override var wantsUpdateLayer: Bool { true }
+    public override var mouseDownCanMoveWindow: Bool {
+        if let zkw = window as? ZeroKitWindow, zkw.hasCustomWindowChrome {
+            return false
+        }
+        return super.mouseDownCanMoveWindow
+    }
     public override var acceptsFirstResponder: Bool { isKeyboardFocusable }
     public override func becomeFirstResponder() -> Bool {
         isKeyboardFocusable && super.becomeFirstResponder()
     }
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        behindWindowMode == .transparentOverlay ? true : super.acceptsFirstMouse(for: event)
+        if behindWindowMode == .transparentOverlay { return true }
+        if let event,
+           let zkw = window as? ZeroKitWindow,
+           zkw.hasCustomWindowChrome,
+           activeModalMinZOrder == nil {
+            let pt = convert(event.locationInWindow, from: nil)
+            if !ZeroKitWindowStoplights.containsGroup(pointPt: pt, window: zkw),
+               controller?.isWindowDragRegion(pointPt: pt) == true {
+                return true
+            }
+        }
+        return super.acceptsFirstMouse(for: event)
     }
 
     /// Shared GPU pool (`GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, and shared `TexturePool`) backing this canvas.
@@ -1179,7 +1196,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             systemBackdropView?.removeFromSuperview()
             systemBackdropView = nil
             metalLayer.isOpaque = true
-            if managesWindowAppearance {
+            let ownsWindowChrome = (window as? ZeroKitWindow)?.hasCustomWindowChrome == true
+            if managesWindowAppearance && !ownsWindowChrome {
                 window?.isOpaque = true
                 if case .material(let mat) = behindWindowMode {
                     let c = mat.reduceTransparencyFill
