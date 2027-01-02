@@ -30,6 +30,12 @@ swiftc -O -whole-module-optimization -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR"
     -parse-as-library -emit-object -o "$OUT_DIR/ZeroKitUI.o" \
     $(find "$ROOT/Sources/ZeroKitUI" -name '*.swift' | sort)
 
+echo "=== 2c. Compiling ZeroKitAutomation module for iOS Simulator ==="
+swiftc -O -whole-module-optimization -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
+    -module-name ZeroKitAutomation -emit-module -emit-module-path "$OUT_DIR/ZeroKitAutomation.swiftmodule" \
+    -parse-as-library -emit-object -o "$OUT_DIR/ZeroKitAutomation.o" \
+    $(find "$ROOT/Sources/ZeroKitAutomation" -name '*.swift' | sort)
+
 echo "=== 3. Compiling & linking ZeroKitIOSShowcase.app ==="
 rm -rf "$APP"
 mkdir -p "$APP/Photos"
@@ -39,6 +45,9 @@ SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
     "$ROOT/Sources/ZeroKitShowcase/ShowcaseUIHelpers.swift" \
     "$ROOT/Sources/ZeroKitShowcase/Shaders/ShowcaseShaders.swift" \
     "$ROOT/Sources/ZeroKitShowcase/Shaders/ShowcaseCompiledShaders.swift" \
+    "$ROOT/Sources/ZeroKitShowcase/Labs/DoubleScrollAxis.swift" \
+    "$ROOT/Sources/ZeroKitShowcase/Labs/MarkdownStreamingSplitter.swift" \
+    "$ROOT/Sources/ZeroKitShowcase/Labs/StagePerspective3D.swift" \
     "$ROOT/Sources/ZeroKitShowcase/Labs/Calendar36kRecipe.swift" \
     "$ROOT/Sources/ZeroKitShowcase/Labs/Markdown100MBRecipe.swift" \
     "$ROOT/Sources/ZeroKitShowcase/Labs/StreamingTranscriptRecipe.swift" \
@@ -49,7 +58,7 @@ SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
     "$ROOT/Sources/ZeroKitBlocks/KanbanBoardBlueprint.swift" \
     "$ROOT/Sources/ZeroKitBlocks/TradingChartBlueprint.swift" \
     "$ROOT/Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift" \
-    "$OUT_DIR/ZeroKitCore.o" "$OUT_DIR/ZeroKitIOS.o" "$OUT_DIR/ZeroKitUI.o" \
+    "$OUT_DIR/ZeroKitCore.o" "$OUT_DIR/ZeroKitIOS.o" "$OUT_DIR/ZeroKitUI.o" "$OUT_DIR/ZeroKitAutomation.o" \
     -framework UIKit -framework Metal -framework QuartzCore -framework CoreText \
     -framework CoreGraphics -framework ImageIO -framework CoreVideo -framework AVFoundation -framework IOSurface -framework SwiftUI -framework CoreMotion \
     -o "$APP/ZeroKitIOSShowcase"

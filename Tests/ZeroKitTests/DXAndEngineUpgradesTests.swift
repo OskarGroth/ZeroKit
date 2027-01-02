@@ -1,10 +1,12 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+@testable import ZeroKitAutomation
 import Metal
 import XCTest
 @_spi(ZeroKitGPU) @testable import ZeroKitCore
-@testable import ZeroKitMac
+@_spi(ZeroKitAutomation) @testable import ZeroKitMac
+import ZeroKitUI
 import ZeroKitShowcaseKit
 import ZeroKitTestKit
 import simd
@@ -573,7 +575,7 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         }
     }
 
-    func testMetalReflectionABIDetectionLegacyV1ChunkingAndStrictCompilableRejections() throws {
+    func testMetalReflectionABIDetectionV2OnlyAndStrictCompilableRejections() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
 
         func assertReflectionRejection(
@@ -603,15 +605,13 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         )
         XCTAssertEqual(v2Pool.cardShaderInterfaceVersion, 2)
 
-        // 2. Genuine legacy v1 176B multi-instance shader (with decoy v2 comment!) auto-detects v1
-        //    and renders 30 cards cleanly (>23-instance 4KB chunk boundary) with exact RGB pixels.
+        // 2. Unsupported legacy v1 scalar texture(0) shader is strictly rejected (clean v2-only ABI).
         let legacyV1Extra = """
-        // Decoy comment: array<texture2d<float>, 8> [[texture(0)]]
         struct LegacyCardInstanceV1 {
             float4 rect; float4 clipRect; float4 uvRect; float4 borderColor; float4 tintColor;
             float4 params0; float4 params1; float4 params2; float4 params3; float4 params4; float4 xform;
         };
-        vertex CardVertexOut legacyCardVertexV1(
+        vertex TexturedQuadVertexOut legacyCardVertexV1(
             uint vid [[vertex_id]],
             uint iid [[instance_id]],
             constant LegacyCardInstanceV1* cards [[buffer(0)]],
@@ -623,13 +623,13 @@ final class DXAndEngineUpgradesTests: XCTestCase {
             float2 posPx = card.rect.xy + c * card.rect.zw;
             float2 ndc = (posPx / u.resolution) * 2.0 - 1.0;
             ndc.y = -ndc.y;
-            CardVertexOut out = {};
+            TexturedQuadVertexOut out = {};
             out.position = float4(ndc, 0.0, 1.0);
             out.cardUV = c;
             return out;
         }
         fragment float4 legacyCardFragmentV1(
-            CardVertexOut in [[stage_in]],
+            TexturedQuadVertexOut in [[stage_in]],
             texture2d<float> rgbaTex [[texture(0)]],
             texture2d<float> videoY [[texture(1)]],
             texture2d<float> videoCbCr [[texture(2)]]
@@ -640,73 +640,39 @@ final class DXAndEngineUpgradesTests: XCTestCase {
             return float4(c.rgb + dummy, 1.0);
         }
         """
-        let v1Override = ShaderLibraryOverride(
-            source: ZeroKitShaderSource.source + "\n" + legacyV1Extra,
-            cardVertexFunction: "legacyCardVertexV1",
-            cardFragmentFunction: "legacyCardFragmentV1",
-            cardShaderInterfaceVersion: nil
+        assertReflectionRejection(
+            override: ShaderLibraryOverride(
+                source: ZeroKitShaderSource.source + "\n" + legacyV1Extra,
+                cardVertexFunction: "legacyCardVertexV1",
+                cardFragmentFunction: "legacyCardFragmentV1"
+            ),
+            expectedSubstring: "array length 1"
         )
-        let v1Pool = try CompositorSharedResources.makeIsolated(for: device, shaderOverride: v1Override)
-        XCTAssertEqual(v1Pool.cardShaderInterfaceVersion, 1)
 
-        let v1Comp = try Compositor(resources: v1Pool)
-        let greenTex = try makeSolidTexture(device: device, rgba: (20, 235, 45, 255))
-        let ctx = RenderContext(atlas: v1Pool.atlas)
-        ctx.beginFrame(viewportPt: CGSize(width: 640, height: 80), scale: 1.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = .solid
-        ctx.backdrop.baseColor = SIMD4<Float>(0, 0, 0, 1)
-        for i in 0..<30 {
-            ctx.addCard(
-                CGRect(x: CGFloat(i * 20 + 6), y: 12, width: 16, height: 56),
-                radiusPt: 0,
-                rgbaTexture: greenTex,
-                skipMediaFade: true
-            )
-        }
-        let (v1Img, _) = try v1Comp.encodeOffscreen(scene: ctx.finishScene())
-        for i in [0, 15, 22, 23, 29] {
-            let px = try readRGBA(from: v1Img, x: i * 20 + 14, y: 40)
-            XCTAssertGreaterThan(Int(px.1), 200)
-            XCTAssertLessThan(Int(px.0), 60)
-        }
-
-        // 3. Shared-pool cache still rejects explicit ABI mismatch regardless of lookup order.
-        let sharedV1 = try CompositorSharedResources.shared(for: device, shaderOverride: v1Override)
-        XCTAssertEqual(sharedV1.cardShaderInterfaceVersion, 1)
-        let mismatchOverride = ShaderLibraryOverride(
-            source: ZeroKitShaderSource.source + "\n" + legacyV1Extra,
-            cardVertexFunction: "legacyCardVertexV1",
-            cardFragmentFunction: "legacyCardFragmentV1",
-            cardShaderInterfaceVersion: 2
-        )
-        XCTAssertThrowsError(try CompositorSharedResources.shared(for: device, shaderOverride: mismatchOverride)) { err in
-            XCTAssertTrue("\(err)".contains("does not match compiled shader reflection"))
-        }
-
-        // 4. Compilable negative fixture: unsupported array<texture2d<float>, 16>.
+        // 3. Compilable negative fixture: unsupported array<texture2d<float>, 16>.
         assertReflectionRejection(
             override: ShaderLibraryOverride(
                 source: ZeroKitShaderSource.source + """
                 \nfragment float4 badLenCardFrag(
-                    CardVertexOut in [[stage_in]],
+                    TexturedQuadVertexOut in [[stage_in]],
                     array<texture2d<float>, 16> rgbaTex [[texture(0)]]
                 ) {
                     constexpr sampler s(mag_filter::linear, min_filter::linear);
                     return rgbaTex[0].sample(s, in.cardUV);
                 }
                 """,
-                cardVertexFunction: "cardSurfaceVertex",
+                cardVertexFunction: "texturedQuadVertex",
                 cardFragmentFunction: "badLenCardFrag"
             ),
             expectedSubstring: "array length 16"
         )
 
-        // 5. Compilable negative fixture: displaced v2 video bindings at texture(10)/texture(11).
+        // 4. Compilable negative fixture: displaced v2 video bindings at texture(10)/texture(11).
         assertReflectionRejection(
             override: ShaderLibraryOverride(
                 source: ZeroKitShaderSource.source + """
                 \nfragment float4 displacedVideoCardFrag(
-                    CardVertexOut in [[stage_in]],
+                    TexturedQuadVertexOut in [[stage_in]],
                     array<texture2d<float>, 8> rgbaTex [[texture(0)]],
                     texture2d<float> videoY [[texture(10)]],
                     texture2d<float> videoCbCr [[texture(11)]]
@@ -715,18 +681,18 @@ final class DXAndEngineUpgradesTests: XCTestCase {
                     return rgbaTex[0].sample(s, in.cardUV) + videoY.sample(s, in.cardUV) * 0.0 + videoCbCr.sample(s, in.cardUV) * 0.0;
                 }
                 """,
-                cardVertexFunction: "cardSurfaceVertex",
+                cardVertexFunction: "texturedQuadVertex",
                 cardFragmentFunction: "displacedVideoCardFrag"
             ),
             expectedSubstring: "unsupported v2 texture(10)"
         )
 
-        // 6. Compilable negative fixture: extra unbound fragment buffer rejected!
+        // 5. Compilable negative fixture: extra unbound fragment buffer rejected!
         assertReflectionRejection(
             override: ShaderLibraryOverride(
                 source: ZeroKitShaderSource.source + """
                 \nfragment float4 extraBufCardFrag(
-                    CardVertexOut in [[stage_in]],
+                    TexturedQuadVertexOut in [[stage_in]],
                     array<texture2d<float>, 8> rgbaTex [[texture(0)]],
                     constant float4& extraTint [[buffer(0)]]
                 ) {
@@ -734,71 +700,71 @@ final class DXAndEngineUpgradesTests: XCTestCase {
                     return rgbaTex[0].sample(s, in.cardUV) * extraTint;
                 }
                 """,
-                cardVertexFunction: "cardSurfaceVertex",
+                cardVertexFunction: "texturedQuadVertex",
                 cardFragmentFunction: "extraBufCardFrag"
             ),
             expectedSubstring: "non-texture binding"
         )
 
-        // 7. Compilable negative fixture: non-float texture2d<uint> rejected!
+        // 6. Compilable negative fixture: non-float texture2d<uint> rejected!
         assertReflectionRejection(
             override: ShaderLibraryOverride(
                 source: ZeroKitShaderSource.source + """
                 \nfragment float4 uintTexCardFrag(
-                    CardVertexOut in [[stage_in]],
+                    TexturedQuadVertexOut in [[stage_in]],
                     array<texture2d<uint>, 8> rgbaTex [[texture(0)]]
                 ) {
                     uint4 v = rgbaTex[0].read(uint2(0, 0));
                     return float4(v) / 255.0;
                 }
                 """,
-                cardVertexFunction: "cardSurfaceVertex",
+                cardVertexFunction: "texturedQuadVertex",
                 cardFragmentFunction: "uintTexCardFrag"
             ),
             expectedSubstring: "non-depth texture2d<float>"
         )
 
-        // 8. Compilable negative fixture: compatible CardVertexOut stage interface, but 176B v1 vertex paired with v2 fragment!
+        // 7. Compilable negative fixture: 176B vertex paired with v2 fragment!
         assertReflectionRejection(
             override: ShaderLibraryOverride(
                 source: ZeroKitShaderSource.source + "\n" + legacyV1Extra,
                 cardVertexFunction: "legacyCardVertexV1",
-                cardFragmentFunction: "cardSurfaceFragment"
+                cardFragmentFunction: "texturedQuadFragment"
             ),
             expectedSubstring: "ABI mismatch"
         )
 
-        // 9. Compilable negative fixture: same 128B buffer(1) size, incompatible uniform struct member layout!
+        // 8. Compilable negative fixture: same 80B buffer(1) size, incompatible uniform struct member layout!
         assertReflectionRejection(
             override: ShaderLibraryOverride(
                 source: ZeroKitShaderSource.source + """
                 \nstruct BadFrameUniforms {
-                    uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 f; uint4 g; uint4 h;
+                    uint4 a; uint4 b; uint4 c; uint4 d; uint4 e;
                 };
-                vertex CardVertexOut badUniformCardVertex(
+                vertex TexturedQuadVertexOut badUniformCardVertex(
                     uint vid [[vertex_id]],
                     uint iid [[instance_id]],
-                    constant CardInstance* cards [[buffer(0)]],
+                    constant TexturedQuadInstance* cards [[buffer(0)]],
                     constant BadFrameUniforms& u [[buffer(1)]]
                 ) {
-                    CardVertexOut out = {};
-                    CardInstance c = cards[iid];
+                    TexturedQuadVertexOut out = {};
+                    TexturedQuadInstance c = cards[iid];
                     out.position = float4(c.rect.xy + float(u.a.x) * 0.0, 0.0, 1.0);
                     return out;
                 }
                 """,
                 cardVertexFunction: "badUniformCardVertex",
-                cardFragmentFunction: "cardSurfaceFragment"
+                cardFragmentFunction: "texturedQuadFragment"
             ),
-            expectedSubstring: "buffer(1) struct has 8 members"
+            expectedSubstring: "buffer(1) struct has 5 members"
         )
 
-        // 10. Compilable negative fixture: sampled depth2d<float> at texture(0) rejected!
+        // 9. Compilable negative fixture: sampled depth2d<float> at texture(0) rejected!
         assertReflectionRejection(
             override: ShaderLibraryOverride(
                 source: ZeroKitShaderSource.source + "\n" + legacyV1Extra + """
                 \nfragment float4 depthCardFrag(
-                    CardVertexOut in [[stage_in]],
+                    TexturedQuadVertexOut in [[stage_in]],
                     depth2d<float> depthTex [[texture(0)]]
                 ) {
                     constexpr sampler s(mag_filter::linear, min_filter::linear);
@@ -998,7 +964,7 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         ctx2.backdrop.style = .solid
         ctx2.backdrop.baseColor = SIMD4<Float>(0.05, 0.06, 0.08, 1)
         ctx2.withClip(CGRect(x: 40, y: 40, width: 180, height: 140)) {
-            ctx2.withRigidBody(offsetPt: CGPoint(x: 10, y: 20), pivotPt: CGPoint(x: 120, y: 78), angleRad: 0.55) {
+            ctx2.withTransform(offsetPt: CGPoint(x: 10, y: 20), pivotPt: CGPoint(x: 120, y: 78), angleRad: 0.55) {
                 ctx2.addRect(baseRect, radiusPt: 0, fill: SIMD4<Float>(1, 0, 1, 1))
                 ctx2.withHitsDisabled {
                     ctx2.registerHit(HitRegion(id: "rot_secret", actionID: "rot_action", rectPt: baseRect, zOrder: 10, role: .textField, label: "Token", isSecure: false))
@@ -1027,8 +993,8 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         ctx3.backdrop.baseColor = SIMD4<Float>(0.05, 0.06, 0.08, 1)
         let nestedRect = CGRect(x: 60, y: 80, width: 120, height: 40)
         ctx3.withClip(CGRect(x: 60, y: 80, width: 40, height: 40)) { // narrower outer clip cutting right through nestedRect!
-            ctx3.withRigidBody(offsetPt: .zero, pivotPt: CGPoint(x: 120, y: 100), angleRad: -0.5) {
-                ctx3.withRigidBody(offsetPt: .zero, pivotPt: CGPoint(x: 120, y: 100), angleRad: 0.5) {
+            ctx3.withTransform(offsetPt: .zero, pivotPt: CGPoint(x: 120, y: 100), angleRad: -0.5) {
+                ctx3.withTransform(offsetPt: .zero, pivotPt: CGPoint(x: 120, y: 100), angleRad: 0.5) {
                     ctx3.withClip(CGRect(x: 50, y: 70, width: 140, height: 60)) {
                         ctx3.addRect(nestedRect, radiusPt: 0, fill: SIMD4<Float>(1, 0, 1, 1))
                         ctx3.registerHit(HitRegion(id: "nested_sec", rectPt: nestedRect, zOrder: 10, role: .textField, label: "Nested", isSecure: true))
@@ -1053,9 +1019,9 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         ctx4.backdrop.style = .solid
         ctx4.backdrop.baseColor = SIMD4<Float>(0.05, 0.06, 0.08, 1)
         let interRect = CGRect(x: 60, y: 80, width: 120, height: 40)
-        ctx4.withRigidBody(offsetPt: .zero, pivotPt: CGPoint(x: 120, y: 100), angleRad: -0.5) {
+        ctx4.withTransform(offsetPt: .zero, pivotPt: CGPoint(x: 120, y: 100), angleRad: -0.5) {
             ctx4.withClip(CGRect(x: 60, y: 80, width: 40, height: 40)) { // narrow intermediate clip (1/3 width)!
-                ctx4.withRigidBody(offsetPt: .zero, pivotPt: CGPoint(x: 120, y: 100), angleRad: 0.5) {
+                ctx4.withTransform(offsetPt: .zero, pivotPt: CGPoint(x: 120, y: 100), angleRad: 0.5) {
                     ctx4.withClip(CGRect(x: 50, y: 70, width: 140, height: 60)) { // wide inner clip covering full field
                         ctx4.addRect(interRect, radiusPt: 0, fill: SIMD4<Float>(1, 0, 1, 1))
                         ctx4.registerHit(HitRegion(id: "inter_sec", rectPt: interRect, zOrder: 10, role: .textField, label: "Inter", isSecure: true))
@@ -1094,9 +1060,9 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         ctxScale.backdrop.baseColor = SIMD4<Float>(0.05, 0.06, 0.08, 1)
         let scaleRect = CGRect(x: 60, y: 60, width: 120, height: 48)
         let pivot = CGPoint(x: 120, y: 84)
-        ctxScale.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: 0, scale: 2500) {
-            ctxScale.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: 0, scale: 0.02) {
-                ctxScale.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: 0, scale: 0.02) {
+        ctxScale.withTransform(offsetPt: .zero, pivotPt: pivot, angleRad: 0, scale: 2500) {
+            ctxScale.withTransform(offsetPt: .zero, pivotPt: pivot, angleRad: 0, scale: 0.02) {
+                ctxScale.withTransform(offsetPt: .zero, pivotPt: pivot, angleRad: 0, scale: 0.02) {
                     ctxScale.addRect(scaleRect, radiusPt: 0, fill: SIMD4<Float>(1, 0, 1, 1))
                     ctxScale.registerHit(HitRegion(id: "nested_scale_sec", rectPt: scaleRect, zOrder: 10, role: .textField, label: "Scaled", isSecure: true))
                 }
@@ -1116,8 +1082,8 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         ctxTiny.backdrop.style = .solid
         ctxTiny.backdrop.baseColor = SIMD4<Float>(0.05, 0.06, 0.08, 1)
         let hugeRect = CGRect(x: -19880, y: -19916, width: 40000, height: 40000)
-        ctxTiny.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: 0, scale: 0.03) {
-            ctxTiny.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: 0, scale: 0.03) {
+        ctxTiny.withTransform(offsetPt: .zero, pivotPt: pivot, angleRad: 0, scale: 0.03) {
+            ctxTiny.withTransform(offsetPt: .zero, pivotPt: pivot, angleRad: 0, scale: 0.03) {
                 ctxTiny.addRect(hugeRect, radiusPt: 0, fill: SIMD4<Float>(1, 0, 1, 1))
                 ctxTiny.registerHit(HitRegion(id: "tiny_large_sec", rectPt: hugeRect, zOrder: 10, role: .textField, label: "TinyLarge", isSecure: true))
             }
@@ -1140,8 +1106,8 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         ctxNearOne.backdrop.baseColor = SIMD4<Float>(0.05, 0.06, 0.08, 1)
         let farPivot = CGPoint(x: 100_000, y: 70)
         let nearOneRect = CGRect(x: 40, y: 40, width: 100, height: 40)
-        ctxNearOne.withRigidBody(offsetPt: .zero, pivotPt: farPivot, angleRad: 0, scale: 2.0) {
-            ctxNearOne.withRigidBody(offsetPt: .zero, pivotPt: farPivot, angleRad: 0, scale: 0.50004) {
+        ctxNearOne.withTransform(offsetPt: .zero, pivotPt: farPivot, angleRad: 0, scale: 2.0) {
+            ctxNearOne.withTransform(offsetPt: .zero, pivotPt: farPivot, angleRad: 0, scale: 0.50004) {
                 ctxNearOne.addRect(nearOneRect, radiusPt: 0, fill: SIMD4<Float>(1, 0, 1, 1))
                 ctxNearOne.registerHit(HitRegion(id: "near_one_sec", rectPt: nearOneRect, zOrder: 10, role: .textField, label: "NearOne", isSecure: true))
             }
@@ -1167,8 +1133,8 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         ctxSubThreshold.backdrop.style = .solid
         ctxSubThreshold.backdrop.baseColor = SIMD4<Float>(0.05, 0.06, 0.08, 1)
         let ultraFarPivot = CGPoint(x: 1_000_000, y: 70)
-        ctxSubThreshold.withRigidBody(offsetPt: .zero, pivotPt: ultraFarPivot, angleRad: 0, scale: 2.0) {
-            ctxSubThreshold.withRigidBody(offsetPt: .zero, pivotPt: ultraFarPivot, angleRad: 0, scale: 0.500004) {
+        ctxSubThreshold.withTransform(offsetPt: .zero, pivotPt: ultraFarPivot, angleRad: 0, scale: 2.0) {
+            ctxSubThreshold.withTransform(offsetPt: .zero, pivotPt: ultraFarPivot, angleRad: 0, scale: 0.500004) {
                 ctxSubThreshold.addRect(nearOneRect, radiusPt: 0, fill: SIMD4<Float>(1, 0, 1, 1))
                 ctxSubThreshold.registerHit(HitRegion(id: "sub_thresh_sec", rectPt: nearOneRect, zOrder: 10, role: .textField, label: "SubThresh", isSecure: true))
             }
@@ -1186,8 +1152,8 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         ctxSubAngle.beginFrame(viewportPt: CGSize(width: 240, height: 140), scale: 2.0, isLightMode: false, time: 0)
         ctxSubAngle.backdrop.style = .solid
         ctxSubAngle.backdrop.baseColor = SIMD4<Float>(0.05, 0.06, 0.08, 1)
-        ctxSubAngle.withRigidBody(offsetPt: .zero, pivotPt: ultraFarPivot, angleRad: 0.00009, scale: 2.0) {
-            ctxSubAngle.withRigidBody(offsetPt: .zero, pivotPt: ultraFarPivot, angleRad: 0, scale: 0.5) {
+        ctxSubAngle.withTransform(offsetPt: .zero, pivotPt: ultraFarPivot, angleRad: 0.00009, scale: 2.0) {
+            ctxSubAngle.withTransform(offsetPt: .zero, pivotPt: ultraFarPivot, angleRad: 0, scale: 0.5) {
                 ctxSubAngle.addRect(nearOneRect, radiusPt: 0, fill: SIMD4<Float>(1, 0, 1, 1))
                 ctxSubAngle.registerHit(HitRegion(id: "sub_angle_sec", rectPt: nearOneRect, zOrder: 10, role: .textField, label: "SubAngle", isSecure: true))
             }
@@ -1546,10 +1512,14 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         XCTAssertTrue(mainSwift.contains("NSStatusBar"))
 
         let tagDir = tmpDir.appendingPathComponent("MyTagApp", isDirectory: true)
-        let initTag = try runCLI(["init", "MyTagApp", tagDir.path, "--block", "settings", "--remote", "--ref", "v2.1.0"])
-        XCTAssertEqual(initTag.status, 0, "zerokit init --remote --ref v2.1.0 failed: \(initTag.stderr)")
+        let initTag = try runCLI(["init", "MyTagApp", tagDir.path, "--block", "settings", "--remote", "--ref", "v2.2.0"])
+        XCTAssertEqual(initTag.status, 0, "zerokit init --remote --ref v2.2.0 failed: \(initTag.stderr)")
         let tagPkg = try String(contentsOf: tagDir.appendingPathComponent("Package.swift"), encoding: .utf8)
-        XCTAssertTrue(tagPkg.contains("2.1.0"), "Expected semver 2.1.0 in Package.swift:\n\(tagPkg)")
+        XCTAssertTrue(tagPkg.contains("2.2.0"), "Expected semver 2.2.0 in Package.swift:\n\(tagPkg)")
+        let v2Dir = tmpDir.appendingPathComponent("OldV21", isDirectory: true)
+        let initV21 = try runCLI(["init", "OldV21", v2Dir.path, "--block", "settings", "--remote", "--ref", "v2.1.0"])
+        XCTAssertNotEqual(initV21.status, 0, "v2.2 CLI must reject incompatible v2.1.0 remote ref before writing files")
+        XCTAssertFalse(fm.fileExists(atPath: v2Dir.path), "Rejected remote ref must not create destination directory")
         let initOldRef = try runCLI(["init", "MyOldApp", tmpDir.appendingPathComponent("Old").path, "--block", "settings", "--remote", "--ref", "v2.0.1"])
         XCTAssertNotEqual(initOldRef.status, 0)
 
@@ -1567,5 +1537,196 @@ final class DXAndEngineUpgradesTests: XCTestCase {
         XCTAssertNotNil(iosJSON)
         let iosBad = try runCLI(["ios", "not-a-subcommand"])
         XCTAssertNotEqual(iosBad.status, 0)
+    }
+
+    // MARK: - 11. Astra Audit Regressions (Time Machine Icon Morph, Sharp Scene + After-Glass Pocket, Large Uniforms, GlassEffectContainer & Outer Backdrop Lock)
+
+    @MainActor
+    func testTimeMachineIconMorphInversionAndOuterBackdropLock() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let pool = try CompositorSharedResources.makeIsolated(for: device, shaderOverride: ShowcaseShaderSource.libraryOverride)
+        let comp = try Compositor(resources: pool)
+
+        func makeSolidTex(r: UInt8, g: UInt8, b: UInt8, a: UInt8 = 255) throws -> MTLTexture {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 16, height: 16, mipmapped: false)
+            desc.usage = [.shaderRead]
+            let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+            var pixels = [UInt8](repeating: 0, count: 16 * 16 * 4)
+            for i in stride(from: 0, to: pixels.count, by: 4) {
+                pixels[i] = r; pixels[i + 1] = g; pixels[i + 2] = b; pixels[i + 3] = a
+            }
+            tex.replace(region: MTLRegionMake2D(0, 0, 16, 16), mipmapLevel: 0, withBytes: pixels, bytesPerRow: 16 * 4)
+            return tex
+        }
+
+        let redTex = try makeSolidTex(r: 235, g: 30, b: 30)
+        let blueTex = try makeSolidTex(r: 30, g: 40, b: 235)
+        let blackTex = try makeSolidTex(r: 10, g: 10, b: 10)
+
+        func sampleCenterRGB(_ img: CGImage) -> (r: Int, g: Int, b: Int) {
+            let w = img.width, h = img.height
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+            rgba.withUnsafeMutableBytes { buf in
+                if let base = buf.baseAddress,
+                   let cg = CGContext(data: base, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                    cg.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+                }
+            }
+            let off = ((h / 2) * w + (w / 2)) * 4
+            return (Int(rgba[off]), Int(rgba[off + 1]), Int(rgba[off + 2]))
+        }
+
+        func renderMorph(_ t: Float) throws -> (r: Int, g: Int, b: Int) {
+            let ctx = RenderContext(atlas: pool.atlas)
+            ctx.beginFrame(viewportPt: CGSize(width: 120, height: 120), scale: 1.0, isLightMode: false, time: 0)
+            ctx.backdrop.style = .solid
+            ctx.backdrop.baseColor = SIMD4<Float>(0, 0, 0, 1)
+            ctx.addMorphingIconSprite(CGRect(x: 20, y: 20, width: 80, height: 80), textureA: redTex, textureB: blueTex, morphT: t, layer: .overlay)
+            let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+            return sampleCenterRGB(img)
+        }
+
+        let px0 = try renderMorph(0.0)
+        let pxMid = try renderMorph(0.5)
+        let px1 = try renderMorph(1.0)
+        XCTAssertGreaterThan(px0.r, 180, "morphT=0 must sample texture A (red), got \(px0)")
+        XCTAssertLessThan(px0.b, 80, "morphT=0 must stay red, got \(px0)")
+        XCTAssertGreaterThan(pxMid.r, 60, "morphT=0.5 must blend texture A and B, got \(pxMid)")
+        XCTAssertGreaterThan(pxMid.b, 60, "morphT=0.5 must blend texture A and B, got \(pxMid)")
+        XCTAssertGreaterThan(px1.b, 180, "morphT=1 must sample texture B (blue), got \(px1)")
+        XCTAssertLessThan(px1.r, 80, "morphT=1 must stay blue, got \(px1)")
+
+        // Selected 1984 1-bit icon inversion must invert dark icon pixels to bright white!
+        let invCtx = RenderContext(atlas: pool.atlas)
+        invCtx.beginFrame(viewportPt: CGSize(width: 120, height: 120), scale: 1.0, isLightMode: false, time: 0)
+        invCtx.backdrop.style = .solid
+        invCtx.backdrop.baseColor = SIMD4<Float>(0, 0, 0, 1)
+        invCtx.addShowcaseIconSprite(CGRect(x: 20, y: 20, width: 80, height: 80), texture: blackTex, invert1Bit: true, layer: .overlay)
+        let (invImg, _) = try comp.encodeOffscreen(scene: invCtx.finishScene())
+        let invPx = sampleCenterRGB(invImg)
+        XCTAssertGreaterThan(invPx.r, 200, "invert1Bit must invert black icon to white, got \(invPx)")
+
+        // Time Machine modern outer-backdrop lock must survive finishScene() post-emit hooks!
+        let lockCtx = RenderContext(atlas: pool.atlas)
+        lockCtx.beginFrame(viewportPt: CGSize(width: 320, height: 240), scale: 1.0, isLightMode: false, time: 0, eraProgress: 0.0, eraTimeline: .macOS)
+        lockCtx.lockModernOuterBackdrop = true
+        lockCtx.backdropAuxParams.x = 0.0
+        let lockedScene = lockCtx.finishScene()
+        XCTAssertEqual(lockedScene.backdrop.pad0, 0.0, accuracy: 1e-5, "lockModernOuterBackdrop must keep retro backdrop param at 0 through finishScene()")
+    }
+
+    @MainActor
+    func testAfterGlassPocketPreservesSharpSceneTextureLargeUniformsAndMorphTint() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let pool = try CompositorSharedResources.makeIsolated(for: device)
+        let comp = try Compositor(resources: pool)
+
+        // Custom quad shader that samples `sceneTex` at slot 11 and scales brightness by a large (>4096 B) uniform table!
+        let msl = ZeroKitShaderSource.sharedHeaderAndMath + "\n" + #"""
+        struct ProbeOut {
+            float4 position [[position]];
+            float2 sampleUV;
+        };
+        vertex ProbeOut sharpProbeVertex(
+            uint vid [[vertex_id]],
+            uint iid [[instance_id]],
+            const device TexturedQuadInstance* instances [[buffer(0)]],
+            constant UIFrameUniforms& frame [[buffer(1)]]
+        ) {
+            constexpr float2 kC[6] = {
+                float2(0,0), float2(1,0), float2(0,1),
+                float2(1,0), float2(1,1), float2(0,1)
+            };
+            TexturedQuadInstance inst = instances[iid];
+            float2 px = inst.rect.xy + kC[vid] * inst.rect.zw;
+            float2 res = max(frame.resolution, float2(1.0));
+            ProbeOut out;
+            out.position = float4(zkScreenPxToTargetNDC(px, res, frame), 0.0, 1.0);
+            out.sampleUV = (px / res) * frame.uvScale;
+            return out;
+        }
+        fragment float4 sharpProbeFragment(
+            ProbeOut in [[stage_in]],
+            constant float4* bigLUT [[buffer(0)]],
+            texture2d<float> sceneTex [[texture(11)]]
+        ) {
+            constexpr sampler s(address::clamp_to_edge, filter::nearest);
+            float3 sc = sceneTex.sample(s, in.sampleUV).rgb;
+            return float4(saturate(sc * bigLUT[300].rgb), 1.0);
+        }
+        """#
+        let lib = try device.makeLibrary(source: msl, options: nil)
+        let probePipeline = CustomQuadPipeline(
+            label: "Test.SharpSceneProbe",
+            vertexFunction: "sharpProbeVertex",
+            fragmentFunction: "sharpProbeFragment",
+            libraryProvider: { _ in lib }
+        )
+
+        var bigLUT = [SIMD4<Float>](repeating: SIMD4<Float>(0, 0, 0, 1), count: 384) // 6,144 B > 4,096 B!
+        bigLUT[300] = SIMD4<Float>(1, 0, 0, 1) // Non-identity red channel mask proves probe drew AND read >4096 B buffer!
+        let lutBytes = bigLUT.withUnsafeMutableBytes { Array($0) }
+        XCTAssertGreaterThan(lutBytes.count, 4096)
+
+        let ctx = RenderContext(atlas: pool.atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 240, height: 240), scale: 1.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = .solid
+        ctx.backdrop.baseColor = SIMD4<Float>(0, 0, 0, 1)
+        // High-frequency 1-px vertical white/black stripe pattern in the lower region (y in 140..220)
+        for x in stride(from: 20, to: 220, by: 2) {
+            ctx.addRect(CGRect(x: x, y: 140, width: 1, height: 80), fill: SIMD4<Float>(1, 1, 1, 1), layer: .baseChrome)
+        }
+        // Top `.afterGlassChrome` scroll pocket + Layer 3 glass pill (forces Pass 1.25b Layer-3 bake into `sTex`!)
+        ctx.setScrollEdgePocket(edge: .top, barHeightPt: 40, pocketExtentPt: 56, intensity: 1.0, placement: .afterGlassChrome)
+        ctx.addLiquidGlass(CGRect(x: 20, y: 10, width: 100, height: 28), radiusPt: 14, layer: .glassChrome)
+        // Layer 3 custom quad requesting sharp sceneTex at slot 11 + >4096 B uniform buffer
+        ctx.addCustomQuad(
+            pipeline: probePipeline,
+            rectPt: CGRect(x: 20, y: 140, width: 200, height: 80),
+            fragmentUniforms: lutBytes,
+            requestsGlassBackdrop: false,
+            requestsSharpSceneTexture: true,
+            layer: .glassChrome
+        )
+        let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let w = img.width, h = img.height
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        rgba.withUnsafeMutableBytes { buf in
+            if let base = buf.baseAddress,
+               let cg = CGContext(data: base, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                cg.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+        }
+        // Adjacent columns x=60 (white stripe -> red via bigLUT[300]) and x=61 (black gap) at y=180 must preserve
+        // BOTH full-resolution contrast AND the non-identity red LUT tint from >4,096 B buffer!
+        let whiteOff = (180 * w + 60) * 4
+        let whiteR = Int(rgba[whiteOff])
+        let whiteG = Int(rgba[whiteOff + 1])
+        let whiteB = Int(rgba[whiteOff + 2])
+        let blackR = Int(rgba[(180 * w + 61) * 4])
+        XCTAssertGreaterThan(whiteR - blackR, 180, "Layer 3 requestsSharpSceneTexture under .afterGlassChrome pocket must receive sharp full-res sceneTex (got whiteR=\(whiteR), blackR=\(blackR))")
+        XCTAssertLessThan(whiteG, 25, "Probe quad must apply non-identity bigLUT[300] (>4096 B buffer) to suppress G channel (got G=\(whiteG))")
+        XCTAssertLessThan(whiteB, 25, "Probe quad must apply non-identity bigLUT[300] (>4096 B buffer) to suppress B channel (got B=\(whiteB))")
+
+        // Verify GlassEffectContainer.drawMorph preserves tint, themeGlassStrength, and sharp-scene request for clear morphs!
+        let mCtx = RenderContext(atlas: pool.atlas)
+        mCtx.theme = Theme(id: "custom-glass", displayName: "Custom Glass", glassStrength: 0.65)
+        mCtx.beginFrame(viewportPt: CGSize(width: 240, height: 120), scale: 2.0, isLightMode: false, time: 0)
+        let customTint = SIMD4<Float>(0.2, 0.5, 0.9, 0.08)
+        GlassEffectContainer.drawMorph(
+            into: mCtx,
+            from: .init(rectPt: CGRect(x: 20, y: 30, width: 44, height: 44)),
+            to: .init(rectPt: CGRect(x: 80, y: 30, width: 120, height: 44)),
+            progress: 0.5,
+            tint: customTint
+        )
+        let mScene = mCtx.finishScene()
+        let morphQuad = try XCTUnwrap(mScene.layerQuads[RenderLayer.glassChrome.rawValue].first)
+        XCTAssertEqual(morphQuad.instance.tintColor.x, customTint.x, accuracy: 1e-4)
+        XCTAssertEqual(morphQuad.instance.tintColor.w, customTint.w, accuracy: 1e-4)
+        XCTAssertEqual(morphQuad.instance.params1.y, 0.65, accuracy: 1e-4, "GlassEffectContainer.drawMorph must honor theme.glassStrengthScale")
+        XCTAssertTrue(morphQuad.requestsSharpSceneTexture, "Clear morph (tint.w < 0.125) must request sharp scene texture")
     }
 }

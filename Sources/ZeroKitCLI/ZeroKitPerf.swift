@@ -257,7 +257,7 @@ extension ZeroKitCLI {
                     for i in 0..<6 {
                         let pill = CGRect(x: 80 + CGFloat(i) * 185, y: 310 + CGFloat(sin(Double(f) * 0.06 + Double(i)) * 28), width: 168, height: 112)
                         ctx.addLiquidGlass(pill, radiusPt: 22, layer: .glassChrome)
-                        ctx.drawText("Glass \(i + 1)", xPt: Float(pill.minX + 18), yPt: Float(pill.minY + 42), role: .semibold, sizePt: 14, ink: ctx.glassInk(.primary), layer: .glassChrome)
+                        ctx.drawText("Glass \(i + 1)", xPt: Float(pill.minX + 18), yPt: Float(pill.minY + 42), role: .semibold, sizePt: 14, color: SIMD4<Float>(0.95, 0.95, 0.95, 1.0), layer: .glassChrome, vibrancy: .plusLighter)
                     }
 
                 case "scroll":
@@ -269,7 +269,7 @@ extension ZeroKitCLI {
                         let y = CGFloat(idx) * rowH - CGFloat(scrollOffset)
                         let r = CGRect(x: 24, y: y, width: activeVP.width - 48, height: rowH - 4)
                         ctx.addRect(r, radiusPt: 6, fill: idx % 2 == 0 ? SIMD4<Float>(0.13, 0.14, 0.17, 1) : SIMD4<Float>(0.11, 0.12, 0.15, 1))
-                        ctx.drawText("Row #\(idx) — Direct-to-Metal 120 Hz scroll workload", xPt: Float(r.minX + 14), yPt: Float(r.minY + 8), role: .regular, sizePt: 13, ink: ctx.ink(.primary))
+                        ctx.drawText("Row #\(idx) — Direct-to-Metal 120 Hz scroll workload", xPt: Float(r.minX + 14), yPt: Float(r.minY + 8), role: .regular, sizePt: 13, color: SIMD4<Float>(1, 1, 1, 0.90))
                     }
 
                 case "cards":
@@ -294,7 +294,7 @@ extension ZeroKitCLI {
                         let r = i / cols
                         let rect = CGRect(x: 16 + CGFloat(c) * (cardW + 16), y: 24 + CGFloat(r) * 124, width: cardW, height: 108)
                         ctx.addRect(rect, radiusPt: 12, fill: SIMD4<Float>(0.14, 0.16, 0.20, 1))
-                        ctx.drawText("Tile \(i)", xPt: Float(rect.minX + 12), yPt: Float(rect.minY + 14), role: .semibold, sizePt: 14, ink: ctx.ink(.primary))
+                        ctx.drawText("Tile \(i)", xPt: Float(rect.minX + 12), yPt: Float(rect.minY + 14), role: .semibold, sizePt: 14, color: SIMD4<Float>(1, 1, 1, 0.90))
                     }
                 }
 

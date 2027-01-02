@@ -291,5 +291,54 @@ final class ZeroKitIOSTests: XCTestCase {
         canvas.syncAppearanceFromTraitCollection()
         XCTAssertTrue(canvas.followSystemAppearance)
     }
+
+    func testSceneControllerAdapterSyncsKeyboardFocusAndSecureTraits() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        let pool = try CompositorSharedResources.makeIsolated(for: dev)
+        let canvas = try ZeroKitIOSCanvasView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), sharedPool: pool)
+
+        final class FormSceneCtrl: ZeroKitSceneController {
+            let group = TextFieldGroup()
+            var textFieldGroup: TextFieldGroup? { group }
+            init() {
+                group.register(TextFieldDescriptor(id: "email", label: "Email", placeholder: "", keyboardKind: .email))
+                group.register(TextFieldDescriptor(id: "secret", label: "Password", placeholder: "", isSecure: true))
+            }
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {}
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                switch id {
+                case "focus_email": group.focus("email")
+                case "focus_secret": group.focus("secret")
+                case "blur": group.focus(nil)
+                default: break
+                }
+            }
+        }
+
+        let sc = FormSceneCtrl()
+        canvas.setSceneController(sc)
+        let adapter = try XCTUnwrap(canvas.controller as? ZeroKitIOSSceneControllerAdapter)
+
+        // Initially unfocused -> empty inputView & non-secure
+        XCTAssertNotNil(canvas.inputView)
+        XCTAssertFalse(canvas.isSecureTextEntry)
+
+        // Focusing normal email field via scene controller action exposes software keyboard & email traits
+        adapter.handleTap(id: "focus_email", pointPt: CGPoint(x: 40, y: 40))
+        XCTAssertNil(canvas.inputView, "Focusing a field must switch inputView to nil so software keyboard appears")
+        XCTAssertEqual(canvas.keyboardType, .emailAddress)
+        XCTAssertFalse(canvas.isSecureTextEntry)
+
+        // Switching directly from ordinary to secure field updates traits cleanly
+        adapter.handleTap(id: "focus_secret", pointPt: CGPoint(x: 40, y: 90))
+        XCTAssertNil(canvas.inputView)
+        XCTAssertTrue(canvas.isSecureTextEntry, "Switching to secure field must enable isSecureTextEntry")
+
+        // Blurring restores empty inputView & clears secure trait
+        adapter.handleTap(id: "blur", pointPt: CGPoint(x: 10, y: 10))
+        XCTAssertNotNil(canvas.inputView, "Blurring all fields must restore empty inputView")
+        XCTAssertFalse(canvas.isSecureTextEntry)
+    }
 }
 #endif

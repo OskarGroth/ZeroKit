@@ -171,7 +171,7 @@ public final class CommandPalette {
             let popRect = placement.rectPt
             overlays.updateContentRect(id: "popover", rectPt: popRect)
             let popScale: Float = ctx.reduceMotion ? 1.0 : (0.96 + 0.04 * p)
-            ctx.withRigidBody(pivotPt: CGPoint(x: popRect.midX, y: popRect.midY), scale: popScale) {
+            ctx.withTransform(pivotPt: CGPoint(x: popRect.midX, y: popRect.midY), scale: popScale) {
                 if !ctx.reduceTransparency {
                     ctx.addSoftShadow(popRect, radiusPt: 14, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28 * p), occluderOpaque: true, layer: .overlay)
                 }

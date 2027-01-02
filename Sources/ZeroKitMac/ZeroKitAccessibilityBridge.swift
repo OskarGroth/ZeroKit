@@ -850,7 +850,7 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
         case #selector(accessibilityPerformShowMenu):
             return r.supportsContextMenu && r.isEnabled
         case #selector(accessibilityPerformIncrement), #selector(accessibilityPerformDecrement):
-            return (r.carouselSectionID != nil || r.role == .slider) && r.isEnabled
+            return (r.adjustableGroupID != nil || r.role == .slider) && r.isEnabled
         case #selector(isAccessibilityDisclosed):
             return r.role == .disclosure || r.isExpanded != nil
         case #selector(accessibilityMinValue), #selector(accessibilityMaxValue):
@@ -911,8 +911,8 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     public override func accessibilityPerformIncrement() -> Bool {
         guard let host = hostView,
               let r = bridge?.validateElement(self, requireEnabled: true) else { return false }
-        if let carouselID = r.carouselSectionID {
-            host.performCarouselStep(sectionID: carouselID, delta: 1)
+        if let carouselID = r.adjustableGroupID {
+            host.performAdjustableStep(groupID: carouselID, delta: 1)
             return true
         }
         if r.role == .slider {
@@ -925,8 +925,8 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     public override func accessibilityPerformDecrement() -> Bool {
         guard let host = hostView,
               let r = bridge?.validateElement(self, requireEnabled: true) else { return false }
-        if let carouselID = r.carouselSectionID {
-            host.performCarouselStep(sectionID: carouselID, delta: -1)
+        if let carouselID = r.adjustableGroupID {
+            host.performAdjustableStep(groupID: carouselID, delta: -1)
             return true
         }
         if r.role == .slider {

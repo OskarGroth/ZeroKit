@@ -11,7 +11,7 @@ Interaction flows **Input → Behaviors → Skins (`ZeroKitUI`) → Blocks**: ho
 
 Use it either way:
 
-1. **Import as a SwiftPM library** — add `"ZeroKitUI"` to your target's dependencies and `import ZeroKitUI` to use the 15 reusable components, `ControlStateStore`, `LayoutScope`, `MacOSControls`, and `MarkdownStreamingSplitter` directly.
+1. **Import as a SwiftPM library** — add `"ZeroKitUI"` to your target's dependencies and `import ZeroKitUI` to use the 15 reusable components, `ControlStateStore`, `LayoutScope`, and `MacOSControls` directly.
 2. **Copy-and-own (`shadcn/ui` style)** — run `swift run zerokit add <slug> <DestDir>` (e.g. `swift run zerokit add button window-toolbar sidebar diff-viewer <DestDir>`) to copy any standalone `.swift` file directly into your app and customize every pixel, transition, and shader. Companions declared in `BlueprintRegistry` (`ControlStateStore.swift`, `MacOSControls.swift`, `ButtonAtom.swift`) are copied automatically so every copied component compiles standalone against `ZeroKitCore` alone.
 
 ### Component Usage Rules
@@ -40,7 +40,7 @@ Use it either way:
 | 8 | **Combobox** | `combobox`, `select` | `Components/Controls/ComboboxAtom.swift` | Searchable Liquid Glass combobox with fuzzy search, scrollable results, and IME (`ComboboxBehavior`). |
 | 9 | **Programmable Material** | `material`, `materials`, `vibrancy` | `Components/Controls/MaterialAtom.swift` | Programmable optical `SurfaceMaterial` recipes (`NSVisualEffectView`, Control Center dual-rim nested tiles, Liquid Glass) with 120 Hz morphing. |
 
-*(Shared helpers in `Components/Controls/`: unified `ControlStateStore` + `LayoutScope` in `ControlStateStore.swift`, stateless immediate-mode `MacOSControls.draw*` with popover-safe `LiftLayer` lenses in `MacOSControls.swift`, and `ctx.textEditor` / `ctx.badge` in `UIPrimitives.swift`.)*
+*(Shared `ZeroKitUI` modules: `DesignSystem/` (`Theme`, 13 presets, `ColorPalette`, `Ink`, `TextStyle`, focus rings), `Behaviors/` (`ControlBehaviors`, `OverlayManager`, `SelectionModel`, `ResizeBehavior`, `DragSession`, `SnapEngine`, `CanvasCamera`, `SplitLayout`, `ShortcutRouter`, `UndoStack`, `TextBuffer`, `MorphGroup`, `HoverAnimator`), `Components/Media/MediaCard.swift` (`addCard`), `Components/Effects/ZeroKitUIEffects.swift` (`addBezierRibbon`, `addLiquidField`, `addAuroraBackdrop`), `Components/Controls/` (`ControlStateStore`, `MacOSControls`, `DataWidgets`, `SurfaceMaterialPresets`, `TextEditorHelper`, `BadgeHelper`), and precompiled `Shaders/ZeroKitUIShaders.swift`.)*
 
 ### Window & Navigation Chrome (`Components/Chrome/`)
 
@@ -51,7 +51,7 @@ Use it either way:
 | 12 | **Floating Sidebar** | `sidebar`, `floating-sidebar` | `Components/Chrome/FloatingSidebar.swift` | Authentic macOS 27 `sidebarGlass` floating panel, 120 Hz collapsible spring width, gliding active pill (`MorphGroup`), and content clearance rect. |
 | 13 | **Command Palette** | `command-palette` | `Components/Chrome/CommandPalette.swift` | `OverlayManager`-backed `⌘K` command palette + viewport-clamped auto-flipping Liquid Glass popover with fuzzy search and focus restoration (list drawn by `ComboboxAtom`, copied along by `zerokit add`). |
 | 14 | **Split View** | `split-view`, `split-inspector` | `Components/Chrome/SplitView.swift` | Resizable multi-pane workspace (`SplitLayout`) with collapsible inspector rail, live divider drag (`ResizeBehavior`: arrow keys, double-click reset, Escape cancel), and coalesced undo/redo. |
-| 15 | **Glass Effect Container** | `glass-container`, `glass-morph` | `Components/Chrome/GlassEffectContainer.swift` | Apple macOS 26/27 Liquid Glass morph container uniting neighboring capsules or morphing a glass button into an expanded pill/popover via GPU smooth-min SDF blending (`addLiquidMetaball` / `addLiquidField`). |
+| 15 | **Glass Effect Container** | `glass-container`, `glass-morph` | `Components/Chrome/GlassEffectContainer.swift` | Apple macOS 26/27 Liquid Glass morph container uniting neighboring capsules or morphing a glass button into an expanded pill/popover via GPU smooth-min SDF blending (`addLiquidField`). |
 
 ## 18 Pure-`ZeroKitCore` Copy-and-Own Blocks (`Sources/ZeroKitBlocks/`)
 
@@ -77,12 +77,6 @@ Full-feature screen modules you can copy into an app (`swift run zerokit add <sl
 | 16 | **Pure-Metal VT100 Terminal** | `terminal` | `Sources/ZeroKitBlocks/TerminalBlueprint.swift` | VT100 / xterm-256color / 24-bit TrueColor terminal emulator (`ZeroKitTerminalEmulator`) with bounded ring scrollback, coalesced GPU cell runs, `OSC 133` command blocks, and interactive command simulator. |
 | 17 | **Wet-Ink & Foil Stamp Studio** | `stamp-studio` | `Sources/ZeroKitBlocks/StampStudioBlueprint.swift` | Custom Metal `ShaderEffect` stamp book with 6 Apple-inspired commemorative stamps, wet-ink capillary bleed & drying gloss, Washi/Obsidian paper stocks, and gyro-reactive Champagne, Rose Gold, Silver & Holo Prism foil shimmer. |
 | 18 | **Behaviors & Skins Proof** | `behaviors-proof` | `Sources/ZeroKitBlocks/BehaviorsSkinProofBlueprint.swift` | One toggle, slider, choice group and list driving four live-reactive Metal skins (native Liquid Glass, Swiss editorial, studio rack hardware, phosphor CRT oscilloscope) with 20/12/28/16 pt thumbs, Escape rollback, roving focus and typeahead. |
-
-## Streaming Utilities
-
-| Utility | Path | What It Gives You |
-|---|---|---|
-| **Streaming Markdown Splitter** | `StreamingTranscript/MarkdownStreamingSplitter.swift` | Zero-flicker incremental streaming Markdown block splitter (fences, tables, CRLF fallback). |
 
 ## CLI Commands
 

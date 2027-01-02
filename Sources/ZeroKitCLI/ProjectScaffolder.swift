@@ -71,8 +71,8 @@ extension ZeroKitCLI {
             return 2
         }
         if useRemote, let sem = parseSemver(remoteRef) {
-            if sem.major < 2 {
-                fputs("Incompatible ZeroKit release '\(remoteRef)': generated apps require ZeroKit >= 2.0.0 (or --ref main) for BackdropConfig, modular ZeroKitPageController, and unified Atoms.\n", stderr)
+            if sem.major < 2 || (sem.major == 2 && sem.minor < 2) {
+                fputs("Incompatible ZeroKit release '\(remoteRef)': ZeroKit 2.2+ CLI scaffolds require ZeroKit >= 2.2.0 (or --ref main) for ZeroKitAutomation and ZeroKitUI.\n", stderr)
                 return 2
             }
         }
@@ -162,29 +162,10 @@ extension ZeroKitCLI {
             }
             chosenBP = match
         }
-        // Validate canonical resolved blueprint + companion compatibility AFTER template defaults & alias resolution.
-        if useRemote, let sem = parseSemver(remoteRef) {
-            if sem.major < 2 {
-                fputs("Incompatible ZeroKit release '\(remoteRef)': ZeroKit CLI scaffolds require ZeroKit >= 2.0.0.\n", stderr)
-                return 2
-            }
-            if sem.major == 2 && sem.minor == 0 {
-                // Only blocks (and their companions) verified unmodified since v2.0.1 compile cleanly against ZeroKit 2.0.x.
-                // Blocks added/updated after v2.0.1 depend on Behaviors/ControlBehaviors/CollectionNavigation/ResizeBehavior v2.1 APIs.
-                let v201CompatibleBlocks: Set<String> = [
-                    "DiffViewerBlueprint",
-                    "TerminalBlueprint",
-                    "TradingChartBlueprint",
-                    "InfiniteCanvasNodeGraphBlueprint",
-                    "LargeTextEditorBlueprint",
-                    "MasonryHeroLightboxBlueprint",
-                    "StreamingList100kBlueprint"
-                ]
-                if let bp = chosenBP, !v201CompatibleBlocks.contains(bp.name) {
-                    fputs("Incompatible ZeroKit release '\(remoteRef)': block '\(bp.name)' and its companions require ZeroKit >= 2.1.0 (or --ref main).\n", stderr)
-                    return 2
-                }
-            }
+        // Validate canonical resolved release compatibility AFTER template defaults & alias resolution.
+        if useRemote, let sem = parseSemver(remoteRef), (sem.major < 2 || (sem.major == 2 && sem.minor < 2)) {
+            fputs("Incompatible ZeroKit release '\(remoteRef)': ZeroKit 2.2+ CLI scaffolds require ZeroKit >= 2.2.0 (or --ref main) for ZeroKitAutomation and ZeroKitUI.\n", stderr)
+            return 2
         }
         let includesMac = (platform == "macos" || platform == "both")
         let includesIOS = (platform == "ios" || platform == "both")
@@ -340,13 +321,13 @@ extension ZeroKitCLI {
             }
             stagedLegacyFilesToRemove = legacyCheck.regularFiles
             do {
-                stagedBlueprintData = try Data(contentsOf: bp.url)
+                stagedBlueprintData = try loadCopiedBlueprintPayload(from: bp.url)
                 for comp in companionSources(forBlueprintName: bp.name) {
                     if let err = preflightBlueprintCopy(src: comp, toDir: bpDir, force: force) {
                         fputs("\(err)\n", stderr)
                         return 1
                     }
-                    stagedCompanions.append((comp, try Data(contentsOf: comp)))
+                    stagedCompanions.append((comp, try loadCopiedBlueprintPayload(from: comp)))
                 }
             } catch {
                 fputs("Failed to read source blueprint: \(error.localizedDescription)\n", stderr)
@@ -359,7 +340,7 @@ extension ZeroKitCLI {
                 return 1
             }
             do {
-                stagedStarterButtonData = try Data(contentsOf: btnAtom.url)
+                stagedStarterButtonData = try loadCopiedBlueprintPayload(from: btnAtom.url)
             } catch {
                 fputs("Failed to read starter ButtonAtom: \(error.localizedDescription)\n", stderr)
                 return 1
@@ -430,7 +411,8 @@ extension ZeroKitCLI {
                         .target(
                             name: \(swiftStringLiteral("\(appName)Core")),
                             dependencies: [
-                                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity)))
+                                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitUI", package: \(swiftStringLiteral(zkPackageIdentity)))
                             ]
                         )
                 """)
@@ -442,7 +424,9 @@ extension ZeroKitCLI {
                             name: \(swiftStringLiteral(appName)),
                             dependencies: [
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
-                                .product(name: "ZeroKitMac", package: \(swiftStringLiteral(zkPackageIdentity)))
+                                .product(name: "ZeroKitUI", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitMac", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitAutomation", package: \(swiftStringLiteral(zkPackageIdentity)))
                             ]
                         )
                 """)
@@ -454,6 +438,7 @@ extension ZeroKitCLI {
                             name: \(swiftStringLiteral("\(appName)IOS")),
                             dependencies: [
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitUI", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitIOS", package: \(swiftStringLiteral(zkPackageIdentity)), condition: .when(platforms: [.iOS]))
                             ]
                         )
@@ -467,6 +452,7 @@ extension ZeroKitCLI {
                             dependencies: [
                                 \(swiftStringLiteral("\(appName)IOS")),
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitUI", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitIOS", package: \(swiftStringLiteral(zkPackageIdentity)), condition: .when(platforms: [.iOS]))
                             ]
                         )
@@ -480,6 +466,8 @@ extension ZeroKitCLI {
                             dependencies: [
                                 \(swiftStringLiteral(appName)),
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitUI", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitAutomation", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitTestKit", package: \(swiftStringLiteral(zkPackageIdentity)))
                             ]
                         )
@@ -1020,7 +1008,7 @@ extension ZeroKitCLI {
                         ctx.drawText("1 NSView · Pure Metal · ⌥⌘I Inspector · Clicks: \\(counter)", xPt: Float(card.minX + 24), yPt: Float(card.minY + 62), style: .body, ink: gSec, layer: .glassChrome)
 
                         let btn = CGRect(x: card.minX + 24, y: card.minY + 112, width: 148, height: 36)
-                        ButtonAtom.draw(
+                        \(hasSharedCore ? "\(appName)Core." : "")ButtonAtom.draw(
                             into: ctx,
                             id: "btn_inc",
                             title: "Increment",
@@ -1163,7 +1151,7 @@ extension ZeroKitCLI {
                             ctx.drawText(\(swiftStringLiteral(appName)), xPt: 18, yPt: 18, style: .headline, ink: ink, layer: .baseChrome)
                             ctx.drawText("120 Hz Metal Menu Bar Popover · Clicks: \\(counter)", xPt: 18, yPt: 42, style: .secondaryLabel, ink: sec, layer: .baseChrome)
                             let btn = CGRect(x: 18, y: 76, width: 140, height: 32)
-                            ButtonAtom.draw(
+                            \(hasSharedCore ? "\(appName)Core." : "")ButtonAtom.draw(
                                 into: ctx,
                                 id: "btn_inc",
                                 title: "Increment",
@@ -1196,7 +1184,9 @@ extension ZeroKitCLI {
                 mainSwift = """
                 import AppKit
                 \(coreImport)import ZeroKitCore
+                import ZeroKitUI
                 import ZeroKitMac
+                import ZeroKitAutomation
                 import simd
 
                 \(menubarControllerBody)
@@ -1276,7 +1266,9 @@ extension ZeroKitCLI {
                 mainSwift = """
             import AppKit
             \(coreImport)import ZeroKitCore
+            import ZeroKitUI
             import ZeroKitMac
+            import ZeroKitAutomation
             import simd
 
             \(controllerSnippet)
@@ -1341,6 +1333,7 @@ extension ZeroKitCLI {
             import CoreGraphics
             import Foundation
             import ZeroKitCore
+            import ZeroKitUI
             import simd
 
             /// Pure-`ZeroKitCore` shared scene module compiled on both macOS and iOS (zero AppKit/UIKit/SwiftUI).
@@ -1627,6 +1620,7 @@ extension ZeroKitCLI {
             #if canImport(UIKit)
             import UIKit
             \(coreImport)import ZeroKitCore
+            import ZeroKitUI
             import ZeroKitIOS
             import simd
 

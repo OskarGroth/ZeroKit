@@ -92,18 +92,13 @@ public enum ToggleAtom {
         zOrder: Int = 25
     ) -> CGRect {
         let targetLayer = layer ?? ctx.activeLayer
-        let macState: MacCheckboxState = switch behavior.state {
-        case .off: .off
-        case .on: .on
-        case .mixed: .mixed
-        }
         let origin = CGPoint(x: rectPt.minX, y: round(rectPt.midY - 9.0))
         _ = MacOSControls.drawCheckbox(
             into: ctx,
             id: behavior.id,
             origin: origin,
             label: label,
-            state: macState,
+            state: behavior.state,
             isPressed: ctx.pressedElementID == behavior.id,
             isFocused: isFocused,
             isEnabled: !behavior.isDisabled,

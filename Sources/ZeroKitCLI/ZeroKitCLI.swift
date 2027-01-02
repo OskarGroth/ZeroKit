@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Metal
 import ZeroKitCore
+import ZeroKitLintCore
 
 /// Agent-first offline CLI bundled directly inside the ZeroKit SwiftPM package.
 /// Run `swift run zerokit` to discover doctor checks, offline docs, pre-ship checklist, and copy-and-own blueprints.
@@ -422,7 +423,7 @@ struct ZeroKitCLI {
         checks.append(DoctorCheck(
             name: "components_registry",
             status: (controlCount > 0 && chromeCount > 0) ? "PASS" : "WARN",
-            detail: "\(comps.count) pure-ZeroKitCore components available (\(controlCount) controls, \(chromeCount) chrome)"
+            detail: "\(comps.count) pure Swift+Metal components available (\(controlCount) controls, \(chromeCount) chrome; require ZeroKitCore + ZeroKitUI)"
         ))
 
         let blockDir = root.appendingPathComponent("Sources/ZeroKitBlocks")
@@ -430,7 +431,7 @@ struct ZeroKitCLI {
         checks.append(DoctorCheck(
             name: "blocks_registry",
             status: blockFiles.isEmpty ? "WARN" : "PASS",
-            detail: "\(blockFiles.count) pure-ZeroKitCore blocks available"
+            detail: "\(blockFiles.count) copy-and-own blocks available (require ZeroKitCore + ZeroKitUI)"
         ))
 
         let mcpPath = root.appendingPathComponent("Scripts/zerokit-mcp.py").path
@@ -525,7 +526,7 @@ struct ZeroKitCLI {
               3. Copy full-screen blocks from `Sources/ZeroKitBlocks/` (internal target, NOT exported by `ZeroKitUI`) via `zerokit init --block` or `zerokit add`.
               Liquid Glass rule: call `ctx.addLiquidGlass(rect, radiusPt:)` with default `tint: nil, border: nil`, and draw foreground text/symbols with atomic `ctx.glassInk(.primary)` / `ctx.glassInk(.secondary)` (`ctx.ink(_:on: .glass)`). Always read `ctx.palette.isLight` (not `ctx.hostIsLightMode`) in UI components and blocks.
 
-            Copy-and-own pure-ZeroKitCore components & blocks (`shadcn` workflow):
+            Copy-and-own components & blocks (`ZeroKitCore` + `ZeroKitUI` `shadcn` workflow):
               swift run zerokit init MyApp ./MyApp --block whiteboard --theme graphite
               swift run zerokit add button window-toolbar sidebar ./MyApp/Sources/MyApp/Components
               swift run zerokit components list --json

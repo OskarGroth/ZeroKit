@@ -35,7 +35,7 @@ public enum DialogPopoverAtom {
             ctx.addRect(CGRect(origin: .zero, size: viewportPt), fill: SIMD4(0, 0, 0, 0.34 * p))
             let dialogScale: Float = ctx.reduceMotion ? 1.0 : (0.96 + 0.04 * p)
             let dialogPivot = CGPoint(x: rect.midX, y: rect.midY)
-            ctx.withRigidBody(pivotPt: dialogPivot, scale: dialogScale) {
+            ctx.withTransform(pivotPt: dialogPivot, scale: dialogScale) {
                 if !ctx.reduceTransparency {
                     ctx.addSoftShadow(rect, radiusPt: ctx.themeRadius(18), sigmaPt: 26, offsetYPt: 14, color: SIMD4(0, 0, 0, 0.42 * p), occluderOpaque: true)
                 }
@@ -89,7 +89,7 @@ public enum DialogPopoverAtom {
         ctx.withLayer(.overlay) {
             let popScale: Float = ctx.reduceMotion ? 1.0 : (0.96 + 0.04 * p)
             let popPivot = CGPoint(x: placement.rectPt.midX, y: placement.rectPt.midY)
-            ctx.withRigidBody(pivotPt: popPivot, scale: popScale) {
+            ctx.withTransform(pivotPt: popPivot, scale: popScale) {
                 if !ctx.reduceTransparency {
                     ctx.addSoftShadow(placement.rectPt, radiusPt: ctx.themeRadius(14), sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28 * p), occluderOpaque: true)
                 }

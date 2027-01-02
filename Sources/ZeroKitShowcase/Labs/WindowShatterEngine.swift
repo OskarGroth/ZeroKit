@@ -10,7 +10,7 @@ import simd
 /// Unlike a static screenshot split into tiles, every real ZeroKit UI component (Brand pill,
 /// 7-tab Navigation Bar, Utility Cluster, Motion sub-tabs, Shatter buttons, live FPS Telemetry
 /// footer, Details pill, macOS traffic lights) detaches as an independent 2D rigid body while
-/// remaining **100% live, clickable, and draggable** via `RenderContext.withRigidBody(...)`!
+/// remaining **100% live, clickable, and draggable** via `RenderContext.withTransform(...)`!
 /// Meanwhile, the window's own backing surface shatters into beveled squares that cascade down
 /// across the transparent full-screen macOS desktop overlay and bounce along the bottom floor.
 @MainActor
@@ -299,7 +299,7 @@ public final class WindowShatterEngine {
         }
         let pivot = CGPoint(x: homeRectPt.midX, y: homeRectPt.midY)
         let hitStart = ctx.hitRegions.count
-        ctx.withRigidBody(
+        ctx.withTransform(
             offsetPt: CGPoint(x: CGFloat(b.offset.x), y: CGFloat(b.offset.y)),
             pivotPt: pivot,
             angleRad: b.angle,
@@ -352,7 +352,7 @@ public final class WindowShatterEngine {
                 )
                 let cornerR: Float = moved ? 8.0 : 0.0
                 let piv = CGPoint(x: r.midX, y: r.midY)
-                ctx.withRigidBody(offsetPt: .zero, pivotPt: piv, angleRad: sq.angle) {
+                ctx.withTransform(offsetPt: .zero, pivotPt: piv, angleRad: sq.angle) {
                     if moved {
                         ctx.addSoftShadow(r, radiusPt: cornerR, sigmaPt: 10, offsetYPt: 4, color: shadowCol, layer: .baseChrome)
                     }

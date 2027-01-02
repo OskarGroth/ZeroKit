@@ -6,6 +6,7 @@ import Metal
 import SwiftUI
 import UniformTypeIdentifiers
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitAutomation
 import ZeroKitMac
 import ZeroKitUI
 import ZeroKitBlocks

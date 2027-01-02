@@ -415,31 +415,7 @@ final class HostEmbeddingTests: XCTestCase {
         ctx.addLiquidGlass(CGRect(x: 10, y: 10, width: 100, height: 60), radiusPt: 12, layer: .glassChrome)
         XCTAssertFalse(ctx.finishScene().needsSharpSceneTexture)
 
-        // B. Mode 4 / Mode 10 with default frost 0.18 (> 0.125) -> needsSharpSceneTexture == false; low frost 0.05 -> true
-        ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
-        ctx.externalGlassBackdropTexture = extTex
-        ctx.addLiquidMetaball(
-            rectA: CGRect(x: 10, y: 10, width: 40, height: 40),
-            radiusAPt: 12,
-            rectB: CGRect(x: 40, y: 10, width: 40, height: 40),
-            radiusBPt: 12,
-            layer: .glassChrome
-        )
-        XCTAssertFalse(ctx.finishScene().needsSharpSceneTexture, "Default frost 0.18 metaball must not allocate sharp externalSceneTex")
-
-        ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
-        ctx.externalGlassBackdropTexture = extTex
-        ctx.addLiquidMetaball(
-            rectA: CGRect(x: 10, y: 10, width: 40, height: 40),
-            radiusAPt: 12,
-            rectB: CGRect(x: 40, y: 10, width: 40, height: 40),
-            radiusBPt: 12,
-            tint: SIMD4<Float>(0, 0, 0, 0.05),
-            layer: .glassChrome
-        )
-        XCTAssertTrue(ctx.finishScene().needsSharpSceneTexture, "Crystal-low frost (< 0.125) metaball must request sharp externalSceneTex")
-
-        // Mode 10 LiquidField frost boundary: default 0.18 -> false; crystal 0.05 -> true
+        // B. Mode 10 LiquidField frost boundary: default 0.18 -> false; crystal 0.05 -> true
         ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
         ctx.externalGlassBackdropTexture = extTex
         ctx.addLiquidField(
@@ -871,7 +847,7 @@ final class HostEmbeddingTests: XCTestCase {
         ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
         ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 8.0, height: 8.0), texture: iconTex, layer: .overlay)
         let sceneA = ctx.finishScene()
-        let cmdA = try XCTUnwrap(sceneA.layerCards[RenderLayer.overlay.rawValue].first)
+        let cmdA = try XCTUnwrap(sceneA.layerQuads[RenderLayer.overlay.rawValue].first)
         XCTAssertEqual(cmdA.instance.rect, SIMD4<Float>(26, 21, 16, 16))
         XCTAssertEqual(cmdA.instance.params3.z, 1.0, "Native 1:1 icon sprite must automatically enable nearest sampling")
 
@@ -894,7 +870,7 @@ final class HostEmbeddingTests: XCTestCase {
         ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
         ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 7.75, height: 7.75), texture: iconTex, flipY: true, layer: .overlay)
         let sceneFlip = ctx.finishScene()
-        let cmdFlip = try XCTUnwrap(sceneFlip.layerCards[RenderLayer.overlay.rawValue].first)
+        let cmdFlip = try XCTUnwrap(sceneFlip.layerQuads[RenderLayer.overlay.rawValue].first)
         XCTAssertEqual(cmdFlip.instance.rect, SIMD4<Float>(25, 20, 16, 16), "Sub-pixel size mismatch (< 0.75px) must center-snap to whole backing pixels at native texture size")
         XCTAssertEqual(cmdFlip.instance.params3.z, 1.0)
         let (texFlip, _) = try XCTUnwrap(comp.encodeOffscreenTexture(scene: sceneFlip, widthPx: 128, heightPx: 80, waitUntilCompleted: true))
@@ -911,7 +887,7 @@ final class HostEmbeddingTests: XCTestCase {
             ctx.addIconSprite(CGRect(x: 5.5, y: 3.5, width: 8.0, height: 8.0), texture: iconTex, layer: .overlay)
         }
         let sceneSub = ctx.finishScene()
-        let cmdSub = try XCTUnwrap(sceneSub.layerCards[RenderLayer.overlay.rawValue].first)
+        let cmdSub = try XCTUnwrap(sceneSub.layerQuads[RenderLayer.overlay.rawValue].first)
         XCTAssertEqual(cmdSub.instance.rect, SIMD4<Float>(16, 11, 16, 16))
         XCTAssertEqual(cmdSub.instance.params3.z, 1.0)
 
@@ -919,26 +895,21 @@ final class HostEmbeddingTests: XCTestCase {
         let origRef: (CGRect, MTLTexture, Float, Bool, Bool, CGRect?, RenderLayer?) -> Void = ctx.addIconSprite
         _ = origRef
 
-        // C. Scaled sprites, rigid-body transforms, 3D card transforms, and snapToPixels: false stay bilinear & unsnapped
+        // C. Scaled sprites, 2D transforms, and snapToPixels: false stay bilinear & unsnapped
         ctx.beginFrame(viewportPt: CGSize(width: 64, height: 40), scale: 2.0, isLightMode: false, time: 0)
         ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 12.0, height: 12.0), texture: iconTex, layer: .overlay)
-        ctx.withRigidBody(offsetPt: CGPoint(x: 0.25, y: 0), pivotPt: CGPoint(x: 16, y: 14), angleRad: 0.1, scale: 1.0) {
-            ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 8.0, height: 8.0), texture: iconTex, layer: .overlay)
-        }
-        ctx.withCardTransform(inCardRect: CGRect(x: 0, y: 0, width: 64, height: 40), hoverAmount: 1.0, tiltNorm: SIMD2<Float>(0.5, 0)) {
+        ctx.withTransform(offsetPt: CGPoint(x: 0.25, y: 0), pivotPt: CGPoint(x: 16, y: 14), angleRad: 0.1, scale: 1.0) {
             ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 8.0, height: 8.0), texture: iconTex, layer: .overlay)
         }
         ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 8.0, height: 8.0), texture: iconTex, snapToPixels: false, layer: .overlay)
         let sceneB = ctx.finishScene()
-        let cmdsB = sceneB.layerCards[RenderLayer.overlay.rawValue]
-        XCTAssertEqual(cmdsB.count, 4)
+        let cmdsB = sceneB.layerQuads[RenderLayer.overlay.rawValue]
+        XCTAssertEqual(cmdsB.count, 3)
         XCTAssertEqual(cmdsB[0].instance.params3.z, 0.0, "Scaled icon sprite must stay on bilinear filtering")
         XCTAssertEqual(cmdsB[0].instance.rect.x, 25.5, accuracy: 0.001)
-        XCTAssertEqual(cmdsB[1].instance.params3.z, 0.0, "Icon sprite inside withRigidBody must stay on bilinear filtering")
-        XCTAssertEqual(cmdsB[2].instance.params3.z, 0.0, "Icon sprite inside withCardTransform must stay on bilinear filtering")
+        XCTAssertEqual(cmdsB[1].instance.params3.z, 0.0, "Icon sprite inside withTransform must stay on bilinear filtering")
+        XCTAssertEqual(cmdsB[2].instance.params3.z, 0.0, "snapToPixels: false must opt out of auto nearest sampling")
         XCTAssertEqual(cmdsB[2].instance.rect.x, 25.5, accuracy: 0.001)
-        XCTAssertEqual(cmdsB[3].instance.params3.z, 0.0, "snapToPixels: false must opt out of auto nearest sampling")
-        XCTAssertEqual(cmdsB[3].instance.rect.x, 25.5, accuracy: 0.001)
     }
 
     // 12. Issue #93 (item 3): ScrollIndicatorState.trailingInsetPt shifts overlay scrollbar track, knob, and hit area cleanly

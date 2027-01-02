@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Metal
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitAutomation
 import ZeroKitUI
 import ZeroKitMac
 import simd

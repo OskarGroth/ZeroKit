@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import simd
 
 public enum TextEditorCommand: Equatable, Sendable {
     case moveLeft, moveRight, moveUp, moveDown

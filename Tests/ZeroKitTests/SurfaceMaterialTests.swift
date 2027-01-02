@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import XCTest
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitAutomation
 import ZeroKitMac
 import ZeroKitUI
 import ZeroKitBlocks
@@ -460,16 +461,10 @@ final class SurfaceMaterialTests: XCTestCase {
         let seamLuma = averageLuma(of: seamImg, inFractionRect: CGRect(x: 0.49, y: 0.25, width: 0.02, height: 0.50))
         XCTAssertGreaterThan(seamLuma, 0.96, "Abutting 0pt-radius cards must have zero 1px seam crease (got luma=\(seamLuma))")
 
-        // 4. File drop delegate registration & windowPointToCanvasPt top-left conversion
-        final class DummyDropDelegate: ZeroKitFileDropDelegate {
-            func canvasView(_ canvasView: ZeroKitCanvasView, dragUpdated urls: [URL], strings: [String], at pointPt: CGPoint) -> NSDragOperation { .copy }
-            func canvasView(_ canvasView: ZeroKitCanvasView, performDrop urls: [URL], strings: [String], at pointPt: CGPoint) -> Bool { true }
-        }
+        // 4. Drag-and-drop type registration & windowPointToCanvasPt top-left conversion
         let canvas = try ZeroKitCanvasView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
-        let dropDel = DummyDropDelegate()
-        canvas.fileDropDelegate = dropDel
+        canvas.acceptedDropTypes = [.fileURL, .string]
         XCTAssertTrue(canvas.registeredDraggedTypes.contains(.fileURL))
-        canvas.acceptedDropTypes = [.string]
         XCTAssertTrue(canvas.registeredDraggedTypes.contains(.string))
         // Bottom-left window y=0 converts cleanly to top-left canvas y=300 on flipped NSView
         let flippedPt = canvas.windowPointToCanvasPt(NSPoint(x: 42, y: 0))
@@ -717,7 +712,7 @@ private final class MaterialProbeController: ZeroKitPageController {
 
         let panelRect = CGRect(x: 40, y: 30, width: 240, height: 180)
         if wrapInRigidBody {
-            ctx.withRigidBody(offsetPt: CGPoint(x: 16, y: 12), pivotPt: CGPoint(x: 160, y: 120), angleRad: 0.05) {
+            ctx.withTransform(offsetPt: CGPoint(x: 16, y: 12), pivotPt: CGPoint(x: 160, y: 120), angleRad: 0.05) {
                 ctx.addMaterial(panelRect, radiusPt: 22, material: material, layer: .glassChrome)
             }
         } else {

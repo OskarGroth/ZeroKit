@@ -622,155 +622,431 @@ public struct AppleUIEraTour: Sendable {
     }
 }
 
-// MARK: - RenderStyleTransform Bridge & Showcase Convenience Extensions
+// MARK: - Purist Post-Emit Time Machine (Zero Hooks in ZeroKitCore!)
 
-/// Pluggable `RenderStyleTransform` implementing the 40-year Apple UI Time Machine morph
-/// completely outside `ZeroKitCore`.
-@_spi(ZeroKitGPU) public struct AppleEraStyleTransform: RenderStyleTransform {
-    public let eraProgress: Float
-    public let timeline: AppleUIEraTimeline
+private enum AppleEraStateStorageKey {}
+private enum ShowcasePreFinishRegisteredGenKey {}
 
-    public init(eraProgress: Float, timeline: AppleUIEraTimeline = .platformDefault) {
-        self.eraProgress = max(0, min(AppleUIEra.maxProgress, eraProgress))
+private struct EraExcludedSpans {
+    var uiRanges: [[Range<Int>]] = Array(repeating: [], count: RenderLayer.allCases.count)
+    var quadRanges: [[Range<Int>]] = Array(repeating: [], count: RenderLayer.allCases.count)
+    var glyphRanges: [[[Range<Int>]]] = Array(repeating: [], count: RenderLayer.allCases.count)
+    var vlRanges: [[[Range<Int>]]] = Array(repeating: [], count: RenderLayer.allCases.count)
+    var vdRanges: [[[Range<Int>]]] = Array(repeating: [], count: RenderLayer.allCases.count)
+
+    mutating func recordExclusion(
+        start: (ui: [Int], quads: [Int], glyphs: [[Int]], vl: [[Int]], vd: [[Int]]),
+        end: (ui: [Int], quads: [Int], glyphs: [[Int]], vl: [[Int]], vd: [[Int]])
+    ) {
+        let layerCount = min(uiRanges.count, min(start.ui.count, end.ui.count))
+        for l in 0..<layerCount {
+            if end.ui[l] > start.ui[l] {
+                uiRanges[l].append(start.ui[l]..<end.ui[l])
+            }
+            if end.quads[l] > start.quads[l] {
+                quadRanges[l].append(start.quads[l]..<end.quads[l])
+            }
+            let gPages = end.glyphs[l].count
+            while glyphRanges[l].count < gPages { glyphRanges[l].append([]) }
+            for p in 0..<gPages {
+                let s = p < start.glyphs[l].count ? start.glyphs[l][p] : 0
+                if end.glyphs[l][p] > s { glyphRanges[l][p].append(s..<end.glyphs[l][p]) }
+            }
+            let vlPages = end.vl[l].count
+            while vlRanges[l].count < vlPages { vlRanges[l].append([]) }
+            for p in 0..<vlPages {
+                let s = p < start.vl[l].count ? start.vl[l][p] : 0
+                if end.vl[l][p] > s { vlRanges[l][p].append(s..<end.vl[l][p]) }
+            }
+            let vdPages = end.vd[l].count
+            while vdRanges[l].count < vdPages { vdRanges[l].append([]) }
+            for p in 0..<vdPages {
+                let s = p < start.vd[l].count ? start.vd[l][p] : 0
+                if end.vd[l][p] > s { vdRanges[l][p].append(s..<end.vd[l][p]) }
+            }
+        }
+    }
+
+    static func contains(_ index: Int, in ranges: [Range<Int>]) -> Bool {
+        for r in ranges where r.contains(index) { return true }
+        return false
+    }
+}
+
+private final class AppleEraFrameState {
+    var frameGeneration: UInt64
+    var eraProgress: Float
+    var timeline: AppleUIEraTimeline
+    var suspendDepth: Int = 0
+    var excluded = EraExcludedSpans()
+    var postEmitApplied: Bool = false
+    var lockModernOuterBackdrop: Bool = false
+
+    init(frameGeneration: UInt64, eraProgress: Float, timeline: AppleUIEraTimeline) {
+        self.frameGeneration = frameGeneration
+        self.eraProgress = eraProgress
         self.timeline = timeline
     }
 
-    public var shaderAuxParams: SIMD2<Float> {
-        let retro = eraProgress >= AppleUIEra.identityThreshold ? 0.0 : (AppleUIEra.maxProgress - eraProgress)
-        return SIMD2<Float>(retro, timeline.rawValue)
-    }
-
-    public var disablesGlassLiftLens: Bool {
+    var isHistorical: Bool {
         eraProgress < AppleUIEra.identityThreshold
     }
+}
 
-    public func resolvePalette(
-        isLight: Bool,
-        reduceTransparency: Bool,
-        increaseContrast: Bool
-    ) -> ColorPalette {
-        AppleUIEra.palette(
-            isLight: isLight,
-            eraProgress: eraProgress,
-            timeline: timeline,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
-        )
+internal extension RenderContext {
+    private var currentEraState: AppleEraFrameState? {
+        frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState
     }
 
-    public func transformRadius(_ radiusPt: Float, rectPt: CGRect) -> Float {
-        AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: timeline)
-    }
-
-    public func transformFill(_ color: SIMD4<Float>, isLightMode: Bool, rectPt: CGRect?) -> SIMD4<Float> {
-        AppleUIEra.morphFill(color, eraProgress: eraProgress, isLightMode: isLightMode, timeline: timeline, rectPt: rectPt)
-    }
-
-    public func transformRectBorder(
-        _ border: SIMD4<Float>,
-        borderWidthPt: Float,
-        fill: SIMD4<Float>,
-        rectPt: CGRect
-    ) -> (border: SIMD4<Float>, borderWidthPt: Float) {
-        guard eraProgress < 1.0, rectPt.width >= 16, rectPt.height >= 16, fill.w >= 0.45 else {
-            return (border, borderWidthPt)
+    private func getOrCreateEraState(eraProgress: Float, timeline: AppleUIEraTimeline) -> AppleEraFrameState {
+        if let existing = currentEraState {
+            existing.eraProgress = eraProgress
+            existing.timeline = timeline
+            return existing
         }
-        let w84 = AppleUIEra.weights(for: eraProgress).w0
-        let effBorder = border + (SIMD4<Float>(0, 0, 0, 1) - border) * w84
-        let effBorderW = max(borderWidthPt, 1.25 * w84)
-        return (effBorder, effBorderW)
+        let fresh = AppleEraFrameState(frameGeneration: frameGeneration, eraProgress: eraProgress, timeline: timeline)
+        frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] = fresh
+        return fresh
     }
 
-    public func transformCardBorder(
-        _ border: SIMD4<Float>,
-        borderWidthPt: Float
-    ) -> (border: SIMD4<Float>, borderWidthPt: Float) {
-        guard eraProgress < 1.0 else { return (border, borderWidthPt) }
-        let w84 = AppleUIEra.weights(for: eraProgress).w0
-        let effBorder = border + (SIMD4<Float>(0, 0, 0, 1) - border) * w84
-        let effBorderW = max(borderWidthPt, 1.5 * w84)
-        return (effBorder, effBorderW)
-    }
-
-    public func transformShadow(
-        radiusPt: Float,
-        sigmaPt: Float,
-        offsetYPt: Float,
-        color: SIMD4<Float>,
-        opacity: Float,
-        rectPt: CGRect
-    ) -> (radiusPt: Float, sigmaPt: Float, offsetXPt: Float, offsetYPt: Float, color: SIMD4<Float>, opacity: Float) {
-        var effRadius = AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: timeline)
-        guard eraProgress < AppleUIEra.identityThreshold else {
-            return (effRadius, sigmaPt, 0, offsetYPt, color, opacity)
+    func ensureShowcasePreFinishRegistered() {
+        if frameStorage[ObjectIdentifier(ShowcasePreFinishRegisteredGenKey.self)] != nil {
+            return
         }
-        let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: timeline)
-        let effSigma = max(0.6, 0.65 * sw.w84 + 1.5 * sw.w97 + sigmaPt * 1.15 * sw.w01 + sigmaPt * 0.90 * sw.w07 + sigmaPt * 0.72 * sw.w12 + sigmaPt * 0.6 * sw.w14 + sigmaPt * sw.w26)
-        let effOffX = 3.0 * sw.w84 + 1.0 * sw.w97
-        let effOffY = 3.0 * sw.w84 + 1.5 * sw.w97 + offsetYPt * (1.0 - sw.w84 - sw.w97)
-        let effOp = opacity * (1.0 * sw.w84 + 0.55 * sw.w97 + 1.05 * sw.w01 + 0.90 * sw.w07 + 0.95 * sw.w12 + 0.16 * sw.w14 + 1.0 * sw.w26)
-        let hardBlack = SIMD4<Float>(0, 0, 0, 0.88)
-        let effColor = color + (hardBlack - color) * sw.w84
-        if sw.w84 > 0.5 { effRadius = min(effRadius, 0.5) }
-        return (effRadius, effSigma, effOffX, effOffY, effColor, effOp)
-    }
-
-    public func transformGlyph(
-        color: SIMD4<Float>,
-        vibrancy: GlyphVibrancy,
-        isLightMode: Bool,
-        sizePt: CGFloat
-    ) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy, glyphHint: Float) {
-        let morphed = AppleUIEra.morphGlyph(
-            color: color,
-            vibrancy: vibrancy,
-            eraProgress: eraProgress,
-            isLightMode: isLightMode,
-            timeline: timeline
-        )
-        let hint: Float = eraProgress < 1.0 ? AppleUIEra.weights(for: eraProgress).w0 : -Float(sizePt)
-        return (morphed.color, morphed.vibrancy, hint)
-    }
-
-    public func textSelectionStyle(
-        palette: ColorPalette,
-        isLightMode: Bool,
-        isOverlay: Bool
-    ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
-        let modernFill = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.24 : 0.34)
-        if eraProgress >= AppleUIEra.identityThreshold {
-            return (modernFill, 3.0, false)
+        frameStorage[ObjectIdentifier(ShowcasePreFinishRegisteredGenKey.self)] = true
+        registerPostEmitHook { ctx in
+            ctx.applyShowcasePostEmitPass()
         }
-        let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: timeline)
-        let c84 = isOverlay ? SIMD4<Float>(0.0, 0.0, 0.0, 0.22) : SIMD4<Float>(0.0, 0.0, 0.0, 1.0)
-        let c97 = SIMD4<Float>(0.702, 0.702, 0.855, isOverlay ? 0.48 : 0.88)
-        let c01 = SIMD4<Float>(0.55, 0.78, 1.0, isOverlay ? 0.42 : 0.65)
-        let cSL = SIMD4<Float>(0.45, 0.72, 1.0, isOverlay ? 0.36 : 0.56)
-        let c14 = (palette.isLight || timeline != .macOS)
-            ? cSL
-            : SIMD4<Float>(0.16, 0.40, 0.72, isOverlay ? 0.42 : 0.58)
-        var fill = c84 * sw.w84
-        fill += c97 * sw.w97
-        fill += c01 * sw.w01
-        fill += cSL * (sw.w07 + sw.w12)
-        fill += c14 * sw.w14
-        fill += modernFill * sw.w26
-        let radius = 0.0 * (sw.w84 + sw.w97) + 1.0 * sw.w01 + 1.5 * (sw.w07 + sw.w12 + sw.w14) + 3.0 * sw.w26
-        return (fill, radius, !isOverlay && sw.w84 > 0.5)
+    }
+
+    private func applyShowcasePostEmitPass() {
+        let state = currentEraState
+        let eraProg = state?.eraProgress ?? AppleUIEra.maxProgress
+        let timeline = state?.timeline ?? .platformDefault
+        let isHistorical = eraProg < AppleUIEra.identityThreshold
+        let retro: Float = isHistorical ? (AppleUIEra.maxProgress - eraProg) : 0.0
+        let eraAux = SIMD4<Float>(retro, timeline.rawValue, eraProg, 0.0)
+        let s3d = self.stage3D
+        let hasStage3D = s3d.amount > 0.0001
+        var eraCardParam = SIMD4<Float>(eraProg, timeline.rawValue, 0, 0)
+        let eraCardParamBytes = withUnsafeBytes(of: &eraCardParam) { Array($0) }
+
+        // 1. Purist post-emit Time Machine geometry morph (zero hooks in ZeroKitCore!)
+        if isHistorical, let state, !state.postEmitApplied {
+            state.postEmitApplied = true
+            let scale = max(1.0, self.scale)
+            let invScale = 1.0 / scale
+            let isLight = self.hostIsLightMode
+            let w84 = AppleUIEra.weights(for: eraProg).w0
+            let sw = AppleUIEra.semanticWeights(for: eraProg, timeline: timeline)
+            let excluded = state.excluded
+
+            mutatePendingGeometry { layerUI, layerQuads, layerGlyphs, layerVL, layerVD, layerHasOrderedGroups, layerOrderedGroups, orderedGroupGlyphCursors in
+                for l in 0..<layerUI.count {
+                    let uiExcl = l < excluded.uiRanges.count ? excluded.uiRanges[l] : []
+                    for i in 0..<layerUI[l].count {
+                        var inst = layerUI[l][i]
+                        let isExcl = EraExcludedSpans.contains(i, in: uiExcl)
+                        let mode = Int(inst.params0.z.rounded())
+                        if isExcl {
+                            if mode == 0 || mode == 1 {
+                                inst.params2.z = 1.0
+                                layerUI[l][i] = inst
+                            }
+                            continue
+                        }
+                        let rectPt = CGRect(
+                            x: CGFloat(inst.rect.x * invScale),
+                            y: CGFloat(inst.rect.y * invScale),
+                            width: CGFloat(inst.rect.z * invScale),
+                            height: CGFloat(inst.rect.w * invScale)
+                        )
+                        switch mode {
+                        case 0:
+                            let origRadiusPt = inst.params0.x * invScale
+                            let effRadius = AppleUIEra.morphRadius(origRadiusPt, rectPt: rectPt, eraProgress: eraProg, timeline: timeline)
+                            let origFill = inst.fillColor
+                            inst.fillColor = AppleUIEra.morphFill(origFill, eraProgress: eraProg, isLightMode: isLight, timeline: timeline, rectPt: rectPt)
+                            if inst.fillColorBottom.w >= 0 {
+                                inst.fillColorBottom = AppleUIEra.morphFill(inst.fillColorBottom, eraProgress: eraProg, isLightMode: isLight, timeline: timeline, rectPt: rectPt)
+                            }
+                            var effBorder = inst.borderColor
+                            var effBorderWPt = inst.params0.y * invScale
+                            if eraProg < 1.0, rectPt.width >= 16, rectPt.height >= 16, origFill.w >= 0.45 {
+                                effBorder = effBorder + (SIMD4<Float>(0, 0, 0, 1) - effBorder) * w84
+                                effBorderWPt = max(effBorderWPt, 1.25 * w84)
+                            }
+                            inst.borderColor = effBorder
+                            inst.params0.x = effRadius * scale
+                            inst.params0.y = effBorderWPt * scale
+                            layerUI[l][i] = inst
+                        case 1, 8, 12:
+                            let origRadiusPt = inst.params0.x * invScale
+                            let effRadius = AppleUIEra.morphRadius(origRadiusPt, rectPt: rectPt, eraProgress: eraProg, timeline: timeline)
+                            inst.params0.x = effRadius * scale
+                            layerUI[l][i] = inst
+                        case 3:
+                            // Analytical Soft Shadow: recover original rectPt, offsetYPt, radiusPt, sigmaPt and transform identically.
+                            let padPx = inst.params2.x
+                            let occOffYPx = inst.params2.z
+                            let origRectPt = CGRect(
+                                x: CGFloat((inst.rect.x + padPx) * invScale),
+                                y: CGFloat((inst.rect.y + padPx - occOffYPx) * invScale),
+                                width: CGFloat(max(0.5, (inst.rect.z - padPx * 2.0) * invScale)),
+                                height: CGFloat(max(0.5, (inst.rect.w - padPx * 2.0) * invScale))
+                            )
+                            let origRadiusPt = inst.params0.x * invScale
+                            let origSigmaPt = inst.params1.y * invScale
+                            let origOffsetYPt = occOffYPx * invScale
+                            var effRadius = AppleUIEra.morphRadius(origRadiusPt, rectPt: origRectPt, eraProgress: eraProg, timeline: timeline)
+                            let effSigma = max(0.6, 0.65 * sw.w84 + 1.5 * sw.w97 + origSigmaPt * 1.15 * sw.w01 + origSigmaPt * 0.90 * sw.w07 + origSigmaPt * 0.72 * sw.w12 + origSigmaPt * 0.6 * sw.w14 + origSigmaPt * sw.w26)
+                            let effOffX = 3.0 * sw.w84 + 1.0 * sw.w97
+                            let effOffY = 3.0 * sw.w84 + 1.5 * sw.w97 + origOffsetYPt * (1.0 - sw.w84 - sw.w97)
+                            let effOp = inst.params0.w * (1.0 * sw.w84 + 0.55 * sw.w97 + 1.05 * sw.w01 + 0.90 * sw.w07 + 0.95 * sw.w12 + 0.16 * sw.w14 + 1.0 * sw.w26)
+                            let hardBlack = SIMD4<Float>(0, 0, 0, 0.88)
+                            let effColor = inst.fillColor + (hardBlack - inst.fillColor) * sw.w84
+                            if sw.w84 > 0.5 { effRadius = min(effRadius, 0.5) }
+                            let newPadPt = max(effSigma * 2.6, 8.0)
+                            inst.rect = SIMD4<Float>(
+                                (Float(origRectPt.origin.x) + effOffX - newPadPt) * scale,
+                                (Float(origRectPt.origin.y) + effOffY - newPadPt) * scale,
+                                (Float(origRectPt.width) + newPadPt * 2.0) * scale,
+                                (Float(origRectPt.height) + newPadPt * 2.0) * scale
+                            )
+                            inst.fillColor = effColor
+                            inst.params0.x = effRadius * scale
+                            inst.params0.w = effOp
+                            inst.params1.y = effSigma * scale
+                            inst.params2.x = newPadPt * scale
+                            inst.params2.z = effOffY * scale
+                            layerUI[l][i] = inst
+                        default:
+                            break
+                        }
+                    }
+
+                    // Textured quads & MediaCards
+                    let qExcl = l < excluded.quadRanges.count ? excluded.quadRanges[l] : []
+                    for i in 0..<layerQuads[l].count {
+                        if EraExcludedSpans.contains(i, in: qExcl) { continue }
+                        var cmd = layerQuads[l][i]
+                        let rectPt = CGRect(
+                            x: CGFloat(cmd.instance.rect.x * invScale),
+                            y: CGFloat(cmd.instance.rect.y * invScale),
+                            width: CGFloat(cmd.instance.rect.z * invScale),
+                            height: CGFloat(cmd.instance.rect.w * invScale)
+                        )
+                        let origRadiusPt = cmd.instance.params0.x * invScale
+                        let effRadius = AppleUIEra.morphRadius(origRadiusPt, rectPt: rectPt, eraProgress: eraProg, timeline: timeline)
+                        cmd.instance.params0.x = effRadius * scale
+                        if eraProg < 1.0 {
+                            let b = cmd.instance.borderColor
+                            cmd.instance.borderColor = b + (SIMD4<Float>(0, 0, 0, 1) - b) * w84
+                            cmd.instance.params0.y = max(cmd.instance.params0.y * invScale, 1.5 * w84) * scale
+                        }
+                        if cmd.customPipeline === ZeroKitUIPipelines.mediaCard {
+                            cmd.customPipeline = ShowcasePipelines.eraMediaCard
+                            cmd.fragmentUniforms = eraCardParamBytes
+                        } else if cmd.customPipeline === ZeroKitUIPipelines.liquidField {
+                            cmd.customPipeline = ShowcasePipelines.eraLiquidField
+                        }
+                        layerQuads[l][i] = cmd
+                    }
+
+                    // Glyphs: normal, vibrant lighter, vibrant darker
+                    let gExclPages = l < excluded.glyphRanges.count ? excluded.glyphRanges[l] : []
+                    for p in 0..<layerGlyphs[l].count {
+                        let pExcl = p < gExclPages.count ? gExclPages[p] : []
+                        for i in 0..<layerGlyphs[l][p].count {
+                            if EraExcludedSpans.contains(i, in: pExcl) { continue }
+                            var g = layerGlyphs[l][p][i]
+                            if g.flags.x > 0.5 { continue } // color emoji/symbol
+                            let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .none, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
+                            g.color = morphed.color
+                            if eraProg < 1.0 { g.flags.w = w84 }
+                            layerGlyphs[l][p][i] = g
+                        }
+                    }
+
+                    // Helper: splices a demoted vibrant glyph into `layerGlyphs[l][p]` while preserving
+                    // exact `withOrderedGroup` painter order when ordered groups are active on layer `l`.
+                    let hasOrdered = l < layerHasOrderedGroups.count && layerHasOrderedGroups[l]
+                    func spliceDemotedGlyph(_ demoted: GlyphInstanceGPU, page p: Int, owningSliceIndex: Int?) {
+                        while layerGlyphs[l].count <= p { layerGlyphs[l].append([]) }
+                        guard hasOrdered, let sIdx = owningSliceIndex, sIdx < layerOrderedGroups[l].count else {
+                            layerGlyphs[l][p].append(demoted)
+                            return
+                        }
+                        // Ensure every ordered slice covers page `p`. Because `layerGlyphs[l]` page counts
+                        // only grow during a frame, any slice with `glyphRanges.count <= p` closed before
+                        // page `p` existed, so its pre-splice range on every missing page is always `0..<0`.
+                        for k in 0..<layerOrderedGroups[l].count {
+                            while layerOrderedGroups[l][k].glyphRanges.count <= p {
+                                layerOrderedGroups[l][k].glyphRanges.append(0..<0)
+                            }
+                        }
+                        let insertPos = min(layerOrderedGroups[l][sIdx].glyphRanges[p].upperBound, layerGlyphs[l][p].count)
+                        layerGlyphs[l][p].insert(demoted, at: insertPos)
+                        let curRange = layerOrderedGroups[l][sIdx].glyphRanges[p]
+                        layerOrderedGroups[l][sIdx].glyphRanges[p] = curRange.lowerBound..<(curRange.upperBound + 1)
+                        if sIdx + 1 < layerOrderedGroups[l].count {
+                            for k in (sIdx + 1)..<layerOrderedGroups[l].count {
+                                let r = layerOrderedGroups[l][k].glyphRanges[p]
+                                layerOrderedGroups[l][k].glyphRanges[p] = (r.lowerBound + 1)..<(r.upperBound + 1)
+                            }
+                        }
+                        while orderedGroupGlyphCursors[l].count <= p { orderedGroupGlyphCursors[l].append(0) }
+                        if orderedGroupGlyphCursors[l][p] >= insertPos {
+                            orderedGroupGlyphCursors[l][p] += 1
+                        }
+                    }
+
+                    // Vibrant lighter -> may demote to standard `.none` alpha in historical eras
+                    let vlExclPages = l < excluded.vlRanges.count ? excluded.vlRanges[l] : []
+                    for p in 0..<layerVL[l].count {
+                        let pExcl = p < vlExclPages.count ? vlExclPages[p] : []
+                        if hasOrdered {
+                            for i in 0..<layerVL[l][p].count {
+                                var g = layerVL[l][p][i]
+                                if EraExcludedSpans.contains(i, in: pExcl) || g.flags.x > 0.5 { continue }
+                                let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .plusLighter, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
+                                g.color = morphed.color
+                                if eraProg < 1.0 { g.flags.w = w84 }
+                                if morphed.vibrancy == .plusLighter {
+                                    layerVL[l][p][i] = g
+                                } else {
+                                    var suppressed = g
+                                    suppressed.color.w = 0
+                                    layerVL[l][p][i] = suppressed
+                                    g.flags.z = Float(morphed.vibrancy.rawValue)
+                                    let owner = layerOrderedGroups[l].firstIndex { p < $0.vibrantLighterRanges.count && $0.vibrantLighterRanges[p].contains(i) }
+                                    spliceDemotedGlyph(g, page: p, owningSliceIndex: owner)
+                                }
+                            }
+                        } else {
+                            var kept: [GlyphInstanceGPU] = []
+                            kept.reserveCapacity(layerVL[l][p].count)
+                            for i in 0..<layerVL[l][p].count {
+                                var g = layerVL[l][p][i]
+                                if EraExcludedSpans.contains(i, in: pExcl) || g.flags.x > 0.5 {
+                                    kept.append(g)
+                                    continue
+                                }
+                                let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .plusLighter, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
+                                g.color = morphed.color
+                                if eraProg < 1.0 { g.flags.w = w84 }
+                                if morphed.vibrancy == .plusLighter {
+                                    kept.append(g)
+                                } else {
+                                    g.flags.z = Float(morphed.vibrancy.rawValue)
+                                    while layerGlyphs[l].count <= p { layerGlyphs[l].append([]) }
+                                    layerGlyphs[l][p].append(g)
+                                }
+                            }
+                            layerVL[l][p] = kept
+                        }
+                    }
+
+                    // Vibrant darker -> may demote to standard `.none` alpha in historical eras
+                    let vdExclPages = l < excluded.vdRanges.count ? excluded.vdRanges[l] : []
+                    for p in 0..<layerVD[l].count {
+                        let pExcl = p < vdExclPages.count ? vdExclPages[p] : []
+                        if hasOrdered {
+                            for i in 0..<layerVD[l][p].count {
+                                var g = layerVD[l][p][i]
+                                if EraExcludedSpans.contains(i, in: pExcl) || g.flags.x > 0.5 { continue }
+                                let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .plusDarker, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
+                                g.color = morphed.color
+                                if eraProg < 1.0 { g.flags.w = w84 }
+                                if morphed.vibrancy == .plusDarker {
+                                    layerVD[l][p][i] = g
+                                } else {
+                                    var suppressed = g
+                                    suppressed.color.w = 0
+                                    layerVD[l][p][i] = suppressed
+                                    g.flags.z = Float(morphed.vibrancy.rawValue)
+                                    let owner = layerOrderedGroups[l].firstIndex { p < $0.vibrantDarkerRanges.count && $0.vibrantDarkerRanges[p].contains(i) }
+                                    spliceDemotedGlyph(g, page: p, owningSliceIndex: owner)
+                                }
+                            }
+                        } else {
+                            var kept: [GlyphInstanceGPU] = []
+                            kept.reserveCapacity(layerVD[l][p].count)
+                            for i in 0..<layerVD[l][p].count {
+                                var g = layerVD[l][p][i]
+                                if EraExcludedSpans.contains(i, in: pExcl) || g.flags.x > 0.5 {
+                                    kept.append(g)
+                                    continue
+                                }
+                                let morphed = AppleUIEra.morphGlyph(color: g.color, vibrancy: .plusDarker, eraProgress: eraProg, isLightMode: isLight, timeline: timeline)
+                                g.color = morphed.color
+                                if eraProg < 1.0 { g.flags.w = w84 }
+                                if morphed.vibrancy == .plusDarker {
+                                    kept.append(g)
+                                } else {
+                                    g.flags.z = Float(morphed.vibrancy.rawValue)
+                                    while layerGlyphs[l].count <= p { layerGlyphs[l].append([]) }
+                                    layerGlyphs[l][p].append(g)
+                                }
+                            }
+                            layerVD[l][p] = kept
+                        }
+                    }
+                }
+            }
+
+            disableFastUIPaths = true
+            auditSkipContrastCheck = true
+            backdropAuxParams = SIMD2<Float>(state.lockModernOuterBackdrop ? 0.0 : retro, timeline.rawValue)
+        } else {
+            // Even in modern 2026 mode, route Showcase procedural-art cards (mediaMode > 2.5) through ShowcasePipelines.eraMediaCard
+            // so all 8 Showcase procedural art archetypes render identically without popping at eraProgress = 4.99.
+            mutatePendingGeometry { _, layerQuads, _, _, _, _, _, _ in
+                for l in 0..<layerQuads.count {
+                    for i in 0..<layerQuads[l].count {
+                        if layerQuads[l][i].customPipeline === ZeroKitUIPipelines.mediaCard && layerQuads[l][i].instance.params2.x > 2.5 {
+                            layerQuads[l][i].customPipeline = ShowcasePipelines.eraMediaCard
+                            layerQuads[l][i].fragmentUniforms = eraCardParamBytes
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Pack ShowcaseFrameUniformsGPU into buffer(3) (base + per-layer Stage3D overrides)
+        let baseExt = ShowcaseFrameUniformsGPU(eraAux: eraAux)
+        setShaderExtensionUniforms(baseExt)
+        if hasStage3D {
+            disableFastUIPaths = true
+            forcesScrollPocketBlurRefresh = true
+            if s3d.suppressDefaultGlyphPass {
+                suppressedGlyphLayerMask = s3d.layerMask
+            }
+            for layer in RenderLayer.allCases where s3d.isActive(forLayer: layer.rawValue) {
+                let layerExt = ShowcaseFrameUniformsGPU(
+                    eraAux: eraAux,
+                    stage3D0: SIMD4<Float>(s3d.centerPt.x * scale, s3d.centerPt.y * scale, s3d.perspDistPt * scale, s3d.scaleFactor),
+                    stage3D1: SIMD4<Float>(s3d.pitchRad, s3d.yawRad, s3d.foldRad, s3d.amount),
+                    stage3D2: .zero
+                )
+                setShaderExtensionUniforms(layerExt, forLayer: layer)
+            }
+            sceneAttachments[ObjectIdentifier(ShowcaseScenePayload.self)] = ShowcaseScenePayload(stage3D: s3d, eraAux: eraAux)
+        }
     }
 }
 
 public extension RenderContext {
     var eraProgress: Float {
-        (styleTransform as? AppleEraStyleTransform)?.eraProgress ?? AppleUIEra.maxProgress
+        (frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState)?.eraProgress ?? AppleUIEra.maxProgress
     }
 
     var eraTimeline: AppleUIEraTimeline {
-        (styleTransform as? AppleEraStyleTransform)?.timeline ?? .platformDefault
+        (frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState)?.timeline ?? .platformDefault
     }
 
     var lockModernChrome: Bool {
-        styleTransformSuspended
+        ((frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState)?.suspendDepth ?? 0) > 0
     }
 
     func beginFrame(
@@ -783,10 +1059,6 @@ public extension RenderContext {
         eraProgress: Float,
         eraTimeline: AppleUIEraTimeline = .platformDefault
     ) {
-        let clamped = max(0, min(AppleUIEra.maxProgress, eraProgress))
-        let transform: (any RenderStyleTransform)? = clamped >= AppleUIEra.identityThreshold
-            ? nil
-            : AppleEraStyleTransform(eraProgress: clamped, timeline: eraTimeline)
         beginFrame(
             viewportPt: viewportPt,
             scale: scale,
@@ -795,30 +1067,165 @@ public extension RenderContext {
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
-        setStyleTransform(transform)
+        setEraProgress(eraProgress, timeline: eraTimeline)
     }
 
     func setEraProgress(_ progress: Float, timeline: AppleUIEraTimeline = .platformDefault) {
         let clamped = max(0, min(AppleUIEra.maxProgress, progress))
-        if clamped >= AppleUIEra.identityThreshold {
-            setStyleTransform(nil)
+        let state = getOrCreateEraState(eraProgress: clamped, timeline: timeline)
+        let isHistorical = state.isHistorical
+        suppressesGlassLiftLens = isHistorical
+        if isHistorical {
+            let eraPal = AppleUIEra.palette(
+                isLight: hostIsLightMode,
+                eraProgress: clamped,
+                timeline: timeline,
+                reduceTransparency: reduceTransparency,
+                increaseContrast: increaseContrast
+            )
+            paletteOverride = eraPal
+            backdrop.baseColor = eraPal.canvasBg
+            clearColor = eraPal.canvasBg
+            backdropAuxParams = SIMD2<Float>(AppleUIEra.maxProgress - clamped, timeline.rawValue)
+            textSelectionStyleOverride = { pal, isLight, isOverlay in
+                let modernFill = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, isLight ? 0.24 : 0.34)
+                let sw = AppleUIEra.semanticWeights(for: clamped, timeline: timeline)
+                let c84 = isOverlay ? SIMD4<Float>(0.0, 0.0, 0.0, 0.22) : SIMD4<Float>(0.0, 0.0, 0.0, 1.0)
+                let c97 = SIMD4<Float>(0.702, 0.702, 0.855, isOverlay ? 0.48 : 0.88)
+                let c01 = SIMD4<Float>(0.55, 0.78, 1.0, isOverlay ? 0.42 : 0.65)
+                let cSL = SIMD4<Float>(0.45, 0.72, 1.0, isOverlay ? 0.36 : 0.56)
+                let c14 = (pal.isLight || timeline != .macOS)
+                    ? cSL
+                    : SIMD4<Float>(0.16, 0.40, 0.72, isOverlay ? 0.42 : 0.58)
+                var fill = c84 * sw.w84
+                fill += c97 * sw.w97
+                fill += c01 * sw.w01
+                fill += cSL * (sw.w07 + sw.w12)
+                fill += c14 * sw.w14
+                fill += modernFill * sw.w26
+                let radius = 0.0 * (sw.w84 + sw.w97) + 1.0 * sw.w01 + 1.5 * (sw.w07 + sw.w12 + sw.w14) + 3.0 * sw.w26
+                return (fill, radius, !isOverlay && sw.w84 > 0.5)
+            }
+            ensureShowcasePreFinishRegistered()
         } else {
-            setStyleTransform(AppleEraStyleTransform(eraProgress: clamped, timeline: timeline))
+            paletteOverride = nil
+            textSelectionStyleOverride = nil
+            backdrop.baseColor = palette.canvasBg
+            clearColor = palette.canvasBg
+            backdropAuxParams = .zero
+            ensureShowcasePreFinishRegistered()
         }
+    }
+
+    /// Locks the outer window backdrop to modern 2026 styling even while an embedded historical era is active.
+    var lockModernOuterBackdrop: Bool {
+        get { currentEraState?.lockModernOuterBackdrop ?? false }
+        set {
+            let state = getOrCreateEraState(eraProgress: eraProgress, timeline: eraTimeline)
+            state.lockModernOuterBackdrop = newValue
+        }
+    }
+
+    func withoutStyleTransform(_ body: () -> Void) {
+        guard let state = frameStorage[ObjectIdentifier(AppleEraStateStorageKey.self)] as? AppleEraFrameState,
+              state.isHistorical else {
+            body()
+            return
+        }
+        let prevOverride = paletteOverride
+        let prevSel = textSelectionStyleOverride
+        let prevLift = suppressesGlassLiftLens
+        let startCounts = pendingGeometryCounts()
+        state.suspendDepth += 1
+        paletteOverride = nil
+        textSelectionStyleOverride = nil
+        suppressesGlassLiftLens = false
+        defer {
+            let endCounts = pendingGeometryCounts()
+            state.excluded.recordExclusion(start: startCounts, end: endCounts)
+            state.suspendDepth = max(0, state.suspendDepth - 1)
+            paletteOverride = prevOverride
+            textSelectionStyleOverride = prevSel
+            suppressesGlassLiftLens = prevLift
+        }
+        body()
     }
 
     func withLockedModernChrome(_ body: () -> Void) {
         withoutStyleTransform(body)
     }
+
+    /// Showcase-only convenience overload supporting `bypassStyleTransform` without leaking any
+    /// Time Machine flags into `ZeroKitCore.RenderContext.addRect`.
+    func addRect(
+        _ rectPt: CGRect,
+        radiusPt: Float = 0,
+        fill: SIMD4<Float>,
+        fillBottom: SIMD4<Float>? = nil,
+        gradientAxis: Float = 0,
+        border: SIMD4<Float> = .zero,
+        borderWidthPt: Float = 0,
+        opacity: Float = 1.0,
+        continuous: Bool = false,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil,
+        vibrancy: GlyphVibrancy = .none,
+        materialTag: Float = 0,
+        materialStrength: Float = 1.0,
+        bypassStyleTransform: Bool
+    ) {
+        let emit = {
+            if materialTag != 0 || materialStrength != 1.0 {
+                self.addRect(
+                    rectPt,
+                    radiusPt: radiusPt,
+                    fill: fill,
+                    fillBottom: fillBottom,
+                    gradientAxis: gradientAxis,
+                    border: border,
+                    borderWidthPt: borderWidthPt,
+                    opacity: opacity,
+                    continuous: continuous,
+                    clipPt: clipPt,
+                    layer: layer,
+                    vibrancy: vibrancy,
+                    materialTag: materialTag,
+                    materialStrength: materialStrength
+                )
+            } else {
+                self.addRect(
+                    rectPt,
+                    radiusPt: radiusPt,
+                    fill: fill,
+                    fillBottom: fillBottom,
+                    gradientAxis: gradientAxis,
+                    border: border,
+                    borderWidthPt: borderWidthPt,
+                    opacity: opacity,
+                    continuous: continuous,
+                    clipPt: clipPt,
+                    layer: layer,
+                    vibrancy: vibrancy
+                )
+            }
+        }
+        if bypassStyleTransform {
+            withoutStyleTransform(emit)
+        } else {
+            emit()
+        }
+    }
 }
 
 #if os(macOS)
+private final class EraChromeWindowState {
+    var lastAppliedCornerRadius: Float = -1
+    var originalFrameLayerCornerState: (radius: CGFloat, curve: CALayerCornerCurve, masksToBounds: Bool)?
+    var hasModifiedEraChrome: Bool = false
+}
+
 @MainActor
-private var lastEraAppliedCornerRadiusByWindow: [ObjectIdentifier: Float] = [:]
-@MainActor
-private var originalFrameLayerCornerStateByWindow: [ObjectIdentifier: (radius: CGFloat, curve: CALayerCornerCurve, masksToBounds: Bool)] = [:]
-@MainActor
-private var hasModifiedEraChromeByWindow: Set<ObjectIdentifier> = []
+private let eraChromeStateByWindow = NSMapTable<ZeroKitWindow, EraChromeWindowState>.weakToStrongObjects()
 
 public extension ZeroKitWindow {
     /// Adapts the outer macOS `NSWindow` corner radius and native traffic-light visibility
@@ -832,20 +1239,28 @@ public extension ZeroKitWindow {
         let isContinuous = isModern || w.w26 > 0.5
         nativeWindowButtonsVisible = isModern
 
-        let key = ObjectIdentifier(self)
-        let lastRadius = lastEraAppliedCornerRadiusByWindow[key] ?? -1
-        if abs(cornerRadius - lastRadius) > 0.15 {
-            lastEraAppliedCornerRadiusByWindow[key] = cornerRadius
+        let state: EraChromeWindowState
+        if let existing = eraChromeStateByWindow.object(forKey: self) {
+            state = existing
+        } else {
+            let created = EraChromeWindowState()
+            eraChromeStateByWindow.setObject(created, forKey: self)
+            state = created
+        }
+        if abs(cornerRadius - state.lastAppliedCornerRadius) > 0.15 {
+            state.lastAppliedCornerRadius = cornerRadius
             if isModern {
-                if hasModifiedEraChromeByWindow.remove(key) != nil {
+                if state.hasModifiedEraChrome {
+                    state.hasModifiedEraChrome = false
                     self.isOpaque = true
                     self.backgroundColor = .windowBackgroundColor
                     if let layer = contentView?.layer {
                         layer.cornerRadius = 0
                         layer.masksToBounds = false
                     }
-                    if let saved = originalFrameLayerCornerStateByWindow.removeValue(forKey: key),
+                    if let saved = state.originalFrameLayerCornerState,
                        let frameLayer = contentView?.superview?.layer {
+                        state.originalFrameLayerCornerState = nil
                         frameLayer.cornerRadius = saved.radius
                         frameLayer.cornerCurve = saved.curve
                         frameLayer.masksToBounds = saved.masksToBounds
@@ -853,10 +1268,10 @@ public extension ZeroKitWindow {
                     self.invalidateShadow()
                 }
             } else {
-                hasModifiedEraChromeByWindow.insert(key)
-                if originalFrameLayerCornerStateByWindow[key] == nil,
+                state.hasModifiedEraChrome = true
+                if state.originalFrameLayerCornerState == nil,
                    let frameLayer = contentView?.superview?.layer {
-                    originalFrameLayerCornerStateByWindow[key] = (
+                    state.originalFrameLayerCornerState = (
                         radius: frameLayer.cornerRadius,
                         curve: frameLayer.cornerCurve,
                         masksToBounds: frameLayer.masksToBounds

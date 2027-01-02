@@ -34,15 +34,16 @@ public final class ZeroKitIOSTextFieldGroupDelegate: ZeroKitIOSMarkedTextInputDe
         return ok
     }
 
-    /// Refreshes UIKit's `UITextInputTraits` when switching between fields with different
-    /// `isSecure`, `keyboardKind`, or `returnKeyKind`.
+    /// Refreshes UIKit's `UITextInputTraits` and `inputView` when entering, switching, or leaving fields
+    /// (including `isSecure`, `keyboardKind`, or `returnKeyKind` transitions).
     public func syncTraitsIfNeeded() {
         let cur = group.focusedFieldID
         guard cur != lastTraitFieldID else { return }
         lastTraitFieldID = cur
-        if cur != nil {
-            canvasView?.refreshTextInputTraits()
+        if cur != nil, let cv = canvasView, !cv.isFirstResponder {
+            _ = cv.becomeFirstResponder()
         }
+        canvasView?.refreshTextInputTraits()
     }
 
     // MARK: - ZeroKitIOSTextInputDelegate
@@ -83,8 +84,8 @@ public final class ZeroKitIOSTextFieldGroupDelegate: ZeroKitIOSMarkedTextInputDe
               let desc = group.descriptor(for: id),
               let geom = group.renderedGeometry(for: id),
               let atlas = canvasView?.compositor.atlas else { return }
-        let padX: CGFloat = 10
-        let padY: CGFloat = desc.multiline ? 8 : 4
+        let padX: CGFloat = geom.textPadXPt
+        let padY: CGFloat = geom.textPadYPt ?? (desc.multiline ? 8 : 4)
         let innerW = max(12, Float(geom.rectPt.width - padX * 2 - geom.trailingInsetPt))
         let innerH = max(12, Float(geom.rectPt.height - padY * 2))
         let scaledSize = geom.layout.fontSizePt > 1 ? geom.layout.fontSizePt : UIFontMetrics.default.scaledValue(for: desc.fontSizePt)
@@ -216,10 +217,10 @@ public final class ZeroKitIOSTextFieldGroupDelegate: ZeroKitIOSMarkedTextInputDe
         }
         let clamped = max(0, min(ed.utf16Length, offset))
         let pt = geom.layout.caretPoint(forUTF16: clamped, atlas: atlas)
-        let padX: CGFloat = 10
-        let padY: CGFloat = (group.focusedDescriptor?.multiline == true)
+        let padX: CGFloat = geom.textPadXPt
+        let padY: CGFloat = geom.textPadYPt ?? ((group.focusedDescriptor?.multiline == true)
             ? 8
-            : max(2, (geom.rectPt.height - CGFloat(geom.layout.lineHeightPt)) * 0.5)
+            : max(2, (geom.rectPt.height - CGFloat(geom.layout.lineHeightPt)) * 0.5))
         return CGRect(
             x: geom.rectPt.minX + padX + CGFloat(pt.xPt - ed.scrollX),
             y: geom.rectPt.minY + padY + CGFloat(pt.yPt - ed.scrollY),
@@ -235,10 +236,10 @@ public final class ZeroKitIOSTextFieldGroupDelegate: ZeroKitIOSMarkedTextInputDe
               let atlas = canvasView?.compositor.atlas else {
             return 0
         }
-        let padX: CGFloat = 10
-        let padY: CGFloat = (group.focusedDescriptor?.multiline == true)
+        let padX: CGFloat = geom.textPadXPt
+        let padY: CGFloat = geom.textPadYPt ?? ((group.focusedDescriptor?.multiline == true)
             ? 8
-            : max(2, (geom.rectPt.height - CGFloat(geom.layout.lineHeightPt)) * 0.5)
+            : max(2, (geom.rectPt.height - CGFloat(geom.layout.lineHeightPt)) * 0.5))
         let localPt = CGPoint(
             x: pointPt.x - geom.rectPt.minX - padX + CGFloat(ed.scrollX),
             y: pointPt.y - geom.rectPt.minY - padY + CGFloat(ed.scrollY)
@@ -261,10 +262,10 @@ public final class ZeroKitIOSTextFieldGroupDelegate: ZeroKitIOSMarkedTextInputDe
         guard safe.length > 0 else { return [] }
         let selStart = safe.location
         let selEnd = safe.location + safe.length
-        let padX: CGFloat = 10
-        let padY: CGFloat = (group.focusedDescriptor?.multiline == true)
+        let padX: CGFloat = geom.textPadXPt
+        let padY: CGFloat = geom.textPadYPt ?? ((group.focusedDescriptor?.multiline == true)
             ? 8
-            : max(2, (geom.rectPt.height - CGFloat(geom.layout.lineHeightPt)) * 0.5)
+            : max(2, (geom.rectPt.height - CGFloat(geom.layout.lineHeightPt)) * 0.5))
         let layout = geom.layout
         let isRTL = (canvasView?.effectiveUserInterfaceLayoutDirection == .rightToLeft)
         var fragments: [ZeroKitIOSTextSelectionFragment] = []

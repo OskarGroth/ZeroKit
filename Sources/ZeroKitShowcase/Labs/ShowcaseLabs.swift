@@ -4,6 +4,7 @@ import CoreVideo
 import Foundation
 import Metal
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitAutomation
 import ZeroKitUI
 import ZeroKitBlocks
 import ZeroKitMac
@@ -813,6 +814,7 @@ public final class ShowcaseController: ZeroKitPageController {
         editorContexts.removeAll(keepingCapacity: true)
         selectableProse.beginFrame()
         lastPointerPt = pointerPt
+        ctx.ensureShowcasePreFinishRegistered()
         let activeEra = (activeTab == .timeMachine) ? lab12TimeMachine.eraProgress : eraProgress
         ctx.theme = activeTheme
         if let tintOverride = glassTintOverride {
@@ -824,6 +826,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let lockOuterTimeMachineChrome = (activeTab == .timeMachine && !lab12TimeMachine.temporalVortexEnabled && !showEraScrubber && eraProgress >= AppleUIEra.identityThreshold)
         if lockOuterTimeMachineChrome {
             let modernBg = activeTheme.resolvePalette(isLight: isLightMode, reduceTransparency: ctx.reduceTransparency, increaseContrast: ctx.increaseContrast).canvasBg
+            ctx.lockModernOuterBackdrop = true
             ctx.backdropAuxParams.x = 0.0
             ctx.backdrop.baseColor = modernBg
             ctx.clearColor = modernBg
@@ -2295,7 +2298,7 @@ public final class ShowcaseController: ZeroKitPageController {
             ctx.addSoftShadow(deckRect, radiusPt: 24, sigmaPt: 24, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.12 : 0.18), layer: glassLabMode == .desktop ? .cardOverlays : .glassChrome)
         }
         if glassLabMode == .desktop {
-            ctx.addBehindWindowCutout(deckRect, radiusPt: 24, opacity: 1.0)
+            ctx.addAlphaCutout(deckRect, radiusPt: 24, opacity: 1.0)
             let cutoutIsLight = ctx.palette.isLight
             ctx.addRect(
                 deckRect.insetBy(dx: -0.5, dy: -0.5),
@@ -2528,7 +2531,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
             ctx.addRect(stage, radiusPt: 22, fill: .zero, border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .glassChrome)
         } else {
-            ctx.addBehindWindowCutout(stage, radiusPt: 22, opacity: 1.0)
+            ctx.addAlphaCutout(stage, radiusPt: 22, opacity: 1.0)
             ctx.addRect(
                 stage,
                 radiusPt: 22,

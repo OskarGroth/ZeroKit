@@ -81,11 +81,21 @@ public struct TextFieldRenderedGeometry: Sendable {
     public let rectPt: CGRect
     public let layout: TextEditorLayout
     public let trailingInsetPt: CGFloat
+    public let textPadXPt: CGFloat
+    public let textPadYPt: CGFloat?
 
-    public init(rectPt: CGRect, layout: TextEditorLayout, trailingInsetPt: CGFloat = 0) {
+    public init(
+        rectPt: CGRect,
+        layout: TextEditorLayout,
+        trailingInsetPt: CGFloat = 0,
+        textPadXPt: CGFloat = 10,
+        textPadYPt: CGFloat? = nil
+    ) {
         self.rectPt = rectPt
         self.layout = layout
         self.trailingInsetPt = trailingInsetPt
+        self.textPadXPt = textPadXPt
+        self.textPadYPt = textPadYPt
     }
 }
 
@@ -345,12 +355,16 @@ public final class TextFieldGroup {
         id: String,
         rectPt: CGRect,
         layout: TextEditorLayout,
-        trailingInsetPt: CGFloat = 0
+        trailingInsetPt: CGFloat = 0,
+        textPadXPt: CGFloat = 10,
+        textPadYPt: CGFloat? = nil
     ) {
         geometries[id] = TextFieldRenderedGeometry(
             rectPt: rectPt,
             layout: layout,
-            trailingInsetPt: trailingInsetPt
+            trailingInsetPt: trailingInsetPt,
+            textPadXPt: textPadXPt,
+            textPadYPt: textPadYPt
         )
     }
 

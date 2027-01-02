@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+import ZeroKitUI
 import simd
 
 /// Copy-and-own Blueprint 6: 100,000-Row Virtualized Streaming List (~125 LOC).

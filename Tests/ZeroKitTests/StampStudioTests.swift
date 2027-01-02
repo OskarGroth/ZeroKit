@@ -4,6 +4,7 @@ import Metal
 import XCTest
 import ZeroKitBlocks
 import ZeroKitCore
+import ZeroKitAutomation
 import ZeroKitMac
 import ZeroKitShowcaseKit
 import ZeroKitTestKit

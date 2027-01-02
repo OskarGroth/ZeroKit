@@ -92,10 +92,11 @@ private final class ActiveTextEditorInputAdapter: ZeroKitTextInputDelegate {
         let p0 = ctx.layout.caretPoint(forUTF16: pos, atlas: canvas.compositor.atlas)
         let p1 = ctx.layout.caretPoint(forUTF16: endPos, atlas: canvas.compositor.atlas)
         let sameLine = (p0.lineIndex == p1.lineIndex)
-        let padY: CGFloat = ctx.multiline ? 10 : max(4, (ctx.rectPt.height - CGFloat(ctx.layout.lineHeightPt)) * 0.5)
+        let padX = ctx.textPadXPt
+        let padY: CGFloat = ctx.textPadYPt ?? (ctx.multiline ? 10 : max(4, (ctx.rectPt.height - CGFloat(ctx.layout.lineHeightPt)) * 0.5))
         let minXPt = sameLine ? min(p0.xPt, p1.xPt) : p0.xPt
         let maxXPt = sameLine ? max(p0.xPt, p1.xPt) : p0.xPt
-        let rawX = ctx.rectPt.minX + 12 + CGFloat(minXPt - ed.scrollX)
+        let rawX = ctx.rectPt.minX + padX + CGFloat(minXPt - ed.scrollX)
         let rawY = ctx.rectPt.minY + padY + CGFloat(p0.yPt - ed.scrollY)
         let clampedX = max(ctx.rectPt.minX + 4, min(ctx.rectPt.maxX - 4, rawX))
         let clampedY = max(ctx.rectPt.minY + 2, min(ctx.rectPt.maxY - CGFloat(ctx.layout.lineHeightPt), rawY))
@@ -106,7 +107,9 @@ private final class ActiveTextEditorInputAdapter: ZeroKitTextInputDelegate {
 
     func characterIndexInViewPt(for pointPt: CGPoint) -> Int {
         guard let ctx, let ed = controller.readActiveTextEditor() else { return NSNotFound }
-        let localPt = CGPoint(x: pointPt.x - ctx.rectPt.minX - 12 + CGFloat(ed.scrollX), y: pointPt.y - ctx.rectPt.minY - 10 + CGFloat(ed.scrollY))
+        let padX = ctx.textPadXPt
+        let padY: CGFloat = ctx.textPadYPt ?? (ctx.multiline ? 10 : max(4, (ctx.rectPt.height - CGFloat(ctx.layout.lineHeightPt)) * 0.5))
+        let localPt = CGPoint(x: pointPt.x - ctx.rectPt.minX - padX + CGFloat(ed.scrollX), y: pointPt.y - ctx.rectPt.minY - padY + CGFloat(ed.scrollY))
         return ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: canvas.compositor.atlas)
     }
 
@@ -656,8 +659,8 @@ extension ZeroKitCanvasView {
         return presentContextMenuOrNative(menu, at: pt)
     }
 
-    public func performCarouselStep(sectionID: String, delta: Int) {
-        controller?.handleCarouselStep(sectionID: sectionID, delta: delta)
+    public func performAdjustableStep(groupID: String, delta: Int) {
+        controller?.handleAdjustableStep(groupID: groupID, delta: delta)
         requestRender()
     }
 
@@ -840,13 +843,7 @@ extension ZeroKitCanvasView {
     }
 
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if let dropDelegate = fileDropDelegate {
-            let payload = extractDragPayload(from: sender)
-            let op = dropDelegate.canvasView(self, dragUpdated: payload.urls, strings: payload.strings, at: payload.pointPt)
-            requestRender(immediateWake: true)
-            return op
-        }
-        guard let controller, !controller.acceptedDragTypes.isEmpty else { return [] }
+        guard let controller, !effectiveAcceptedDragTypes.isEmpty else { return [] }
         let payload = extractDragPayload(from: sender)
         let op = controller.handleDragUpdated(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
         requestRender(immediateWake: true)
@@ -854,13 +851,7 @@ extension ZeroKitCanvasView {
     }
 
     public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if let dropDelegate = fileDropDelegate {
-            let payload = extractDragPayload(from: sender)
-            let op = dropDelegate.canvasView(self, dragUpdated: payload.urls, strings: payload.strings, at: payload.pointPt)
-            requestRender()
-            return op
-        }
-        guard let controller, !controller.acceptedDragTypes.isEmpty else { return [] }
+        guard let controller, !effectiveAcceptedDragTypes.isEmpty else { return [] }
         let payload = extractDragPayload(from: sender)
         let op = controller.handleDragUpdated(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
         requestRender()
@@ -868,23 +859,12 @@ extension ZeroKitCanvasView {
     }
 
     public override func draggingExited(_ sender: NSDraggingInfo?) {
-        if let dropDelegate = fileDropDelegate {
-            dropDelegate.canvasViewDragExited(self)
-            requestRender()
-            return
-        }
         controller?.handleDragExited()
         requestRender()
     }
 
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let dropDelegate = fileDropDelegate {
-            let payload = extractDragPayload(from: sender)
-            let ok = dropDelegate.canvasView(self, performDrop: payload.urls, strings: payload.strings, at: payload.pointPt)
-            requestRender(immediateWake: true)
-            return ok
-        }
-        guard let controller, !controller.acceptedDragTypes.isEmpty else { return false }
+        guard let controller, !effectiveAcceptedDragTypes.isEmpty else { return false }
         let payload = extractDragPayload(from: sender)
         let ok = controller.handlePerformDrop(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
         requestRender(immediateWake: true)

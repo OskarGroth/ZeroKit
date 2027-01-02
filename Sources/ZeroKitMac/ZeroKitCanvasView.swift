@@ -19,19 +19,6 @@ private final class WeakDisplayLinkProxy: NSObject {
 /// - **Native `NSTextInputClient`** (full macOS CJK IME, dead keys, dictation, emoji picker, Edit menu)
 /// - **Strictly lazy `NSAccessibility`** projection (zero allocations when VoiceOver is off)
 /// - **Unified H/V trackpad scroll axis disambiguation** + **trackpad pinch gestures**
-/// Optional AppKit file/pasteboard drag-and-drop delegate on `ZeroKitCanvasView` so apps can accept Finder
-/// drags without wrapping `ZeroKitCanvasView` in a custom `NSView`. All coordinates are top-left ZeroKit points.
-@MainActor
-public protocol ZeroKitFileDropDelegate: AnyObject {
-    func canvasView(_ canvasView: ZeroKitCanvasView, dragUpdated urls: [URL], strings: [String], at pointPt: CGPoint) -> NSDragOperation
-    func canvasViewDragExited(_ canvasView: ZeroKitCanvasView)
-    func canvasView(_ canvasView: ZeroKitCanvasView, performDrop urls: [URL], strings: [String], at pointPt: CGPoint) -> Bool
-}
-
-public extension ZeroKitFileDropDelegate {
-    func canvasViewDragExited(_ canvasView: ZeroKitCanvasView) {}
-}
-
 @MainActor
 public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient, NSMenuItemValidation {
     public let compositor: Compositor
@@ -153,7 +140,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         self.externalBehindWindowLuma = luma
     }
 
-    private func resolvedBehindWindowLumaState() -> (luma: Float?, isLight: Bool?) {
+    internal func resolvedBehindWindowLumaState() -> (luma: Float?, isLight: Bool?) {
         if let ext = externalBehindWindowLuma, ext.isFinite {
             let clamped = max(0, min(1, ext))
             let polarity = externalAdaptiveGlassIsLight ?? externalLumaObserver.isLightBackdrop
@@ -317,7 +304,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         CATransaction.commit()
     }
 
-    private func resolvedDisplayEDRHeadroom() -> Float {
+    internal func resolvedDisplayEDRHeadroom() -> Float {
         guard enableEDR else { return 1.0 }
         let scr = window?.screen ?? NSScreen.main
         let curEDR = Float(scr?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0)
@@ -400,15 +387,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return 0.5
     }
 
-    public private(set) var lastScene: RenderScene?
-    public private(set) var sceneGeneration: UInt64 = 0
+    public internal(set) var lastScene: RenderScene?
+    public internal(set) var sceneGeneration: UInt64 = 0
     public private(set) var hoveredElementID: String?
     /// Unified pointer state machine shared by live mouse events, `TestHarness`, and `--agent-inspect`.
     public let pointerTracker = ZeroKitPointerTracker()
     /// Hardware input-to-presentation latency ring (`NSEvent.timestamp` -> `MTLDrawable.presentedTime`).
     public let inputLatencyTracker = ZeroKitInputLatencyTracker()
     /// Persistent fail-closed sensitivity registry carried across scene transitions for inspector/screenshot redaction.
-    internal var sensitivityRegistry = ZeroKitSensitivityRegistry()
+    @_spi(ZeroKitAutomation) public var sensitivityRegistry = ZeroKitSensitivityRegistry()
     /// Semantic ID of the button/control currently pressed while the pointer remains inside its bounds.
     public var pressedElementID: String? { pointerTracker.pressedElementID }
     /// True while a mouseDown-to-mouseUp button press tracking session is active.
@@ -466,7 +453,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
     /// Explicit minimum leading safe area in points (e.g. floating sidebar clearance), sprung at 120Hz.
     public private(set) var minimumLeadingSafeAreaPt: CGFloat = 0
-    private var leadingSafeAreaSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.90, initial: 0, epsilon: 0.05)
+    internal var leadingSafeAreaSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.90, initial: 0, epsilon: 0.05)
     private var hasInitializedLeadingSafeArea: Bool = false
 
     public func setMinimumLeadingSafeAreaPt(_ value: CGFloat, animated: Bool = true) {
@@ -502,16 +489,16 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     // Tooltips & Pure-Metal 120Hz macOS overlay scrollbar state
     private var lastToolTipSignature: Int = 0
     private var toolTipStringsByTag: [NSView.ToolTipTag: String] = [:]
-    private var scrollerFadeWorkItem: DispatchWorkItem?
-    private var isScrollerVisible: Bool = false
-    private var scrollerAlpha: Float = 0
-    private var scrollerHoverProgress: Float = 0
-    private var isScrollerHovered: Bool = false
-    private var isDraggingScroller: Bool = false
-    private var scrollerDragGrabOffsetY: CGFloat = 0
-    private var lastScrollerTrackRectPt: CGRect = .zero
-    private var lastScrollerKnobRectPt: CGRect = .zero
-    private var lastScrollerHitRectPt: CGRect = .zero
+    internal var scrollerFadeWorkItem: DispatchWorkItem?
+    internal var isScrollerVisible: Bool = false
+    internal var scrollerAlpha: Float = 0
+    internal var scrollerHoverProgress: Float = 0
+    internal var isScrollerHovered: Bool = false
+    internal var isDraggingScroller: Bool = false
+    internal var scrollerDragGrabOffsetY: CGFloat = 0
+    internal var lastScrollerTrackRectPt: CGRect = .zero
+    internal var lastScrollerKnobRectPt: CGRect = .zero
+    internal var lastScrollerHitRectPt: CGRect = .zero
     private var scrollHoverRecheckWorkItem: DispatchWorkItem?
     private var hoverExitGraceWorkItem: DispatchWorkItem?
     private var pendingHoverGraceRegion: HitRegion?
@@ -635,7 +622,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     private var appNapActivityToken: NSObjectProtocol?
     public private(set) var isCaretBlinkVisible: Bool = true
     private var isDirty: Bool = true
-    private var isRenderingFrame: Bool = false
+    internal var isRenderingFrame: Bool = false
     private var syncPresentRestoreGen: UInt64 = 0
     private var lastTickTime: CFTimeInterval = 0
     private var lastPhysicsStepTime: CFTimeInterval = 0
@@ -656,7 +643,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     private var isMomentumScrollActive: Bool = false
     private var scrollStatelessEndWorkItem: DispatchWorkItem?
     private var trackingAreaRef: NSTrackingArea?
-    private var startTime: CFTimeInterval = CACurrentMediaTime()
+    internal var startTime: CFTimeInterval = CACurrentMediaTime()
 
     public override var isFlipped: Bool { true }
     public override var wantsUpdateLayer: Bool { true }
@@ -703,7 +690,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
         let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
         let tempCtx = RenderContext(atlas: compositor.atlas)
-        tempCtx.theme = renderContext.theme
+        tempCtx.copyExtensionStorage(from: renderContext)
         tempCtx.followSystemAccent = followSystemAccent
         tempCtx.beginFrame(
             viewportPt: bounds.size,
@@ -870,7 +857,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         DistributedNotificationCenter.default().removeObserver(self)
     }
 
-    private var backdropCopyEncodedInCurrentFrame = false
+    internal var backdropCopyEncodedInCurrentFrame = false
 
     private func configureBackdropSharePublisherHook() {
         guard sharedBackdropPublisher != nil else {
@@ -906,7 +893,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
-    private func readSystemAccentColor() -> SIMD4<Float> {
+    internal func readSystemAccentColor() -> SIMD4<Float> {
         var resolved: NSColor?
         effectiveAppearance.performAsCurrentDrawingAppearance {
             resolved = NSColor.controlAccentColor.usingColorSpace(.displayP3)
@@ -920,15 +907,19 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return SIMD4<Float>(Float(r), Float(g), Float(b), 1.0)
     }
 
-    /// Optional standalone AppKit drag-and-drop delegate (takes priority over `controller` drag hooks when set).
-    public weak var fileDropDelegate: ZeroKitFileDropDelegate? {
+    /// Additional pasteboard drag types registered on this canvas view (merged with `controller?.acceptedDragTypes`
+    /// for both AppKit registration and `NSDraggingDestination` dispatch to `controller`).
+    public var acceptedDropTypes: [NSPasteboard.PasteboardType] = [] {
         didSet { refreshDraggedTypes() }
     }
 
-    /// Additional pasteboard drag types registered on this canvas view (merged with `controller?.acceptedDragTypes`;
-    /// defaults to `[.fileURL]` automatically when `fileDropDelegate != nil` and both arrays are empty).
-    public var acceptedDropTypes: [NSPasteboard.PasteboardType] = [] {
-        didSet { refreshDraggedTypes() }
+    /// Unified effective drag-and-drop pasteboard types combining `controller?.acceptedDragTypes` and `acceptedDropTypes`.
+    internal var effectiveAcceptedDragTypes: [NSPasteboard.PasteboardType] {
+        var merged: [NSPasteboard.PasteboardType] = controller?.acceptedDragTypes ?? []
+        for t in acceptedDropTypes where !merged.contains(t) {
+            merged.append(t)
+        }
+        return merged
     }
 
     // Outbound cross-app drag session state (`NSDraggingSource`)
@@ -943,13 +934,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     /// Re-registers accepted drag-and-drop pasteboard types from `controller.acceptedDragTypes` and `acceptedDropTypes`.
     public func refreshDraggedTypes() {
         unregisterDraggedTypes()
-        var merged: [NSPasteboard.PasteboardType] = controller?.acceptedDragTypes ?? []
-        for t in acceptedDropTypes where !merged.contains(t) {
-            merged.append(t)
-        }
-        if merged.isEmpty && fileDropDelegate != nil {
-            merged = [.fileURL]
-        }
+        let merged = effectiveAcceptedDragTypes
         if !merged.isEmpty {
             registerForDraggedTypes(merged)
         }
@@ -1662,7 +1647,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         requestRender()
     }
 
-    private func currentBackingScale() -> Float {
+    internal func currentBackingScale() -> Float {
         Float(max(1.0, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0))
     }
 
@@ -2097,75 +2082,23 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         compositor.atlas.beginFrame(now: now)
 
         let isRTL = userInterfaceLayoutDirection == .rightToLeft
-        let topSafe = max(safeAreaInsets.top, ctrl.minimumTopSafeAreaPt)
-        let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
-        let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
-        renderContext.followSystemAccent = followSystemAccent
-        renderContext.beginFrame(
+        populateRenderContext(
+            renderContext,
+            controller: ctrl,
             viewportPt: bounds.size,
             scale: scale,
-            isLightMode: isLightMode,
             time: Float(now - startTime),
             isRTL: isRTL,
-            leadingSafeAreaPt: effectiveLeadingSafeAreaPt,
-            trailingSafeAreaPt: effectiveTrailingSafeAreaPt,
-            topSafeAreaPt: topSafe,
-            isWindowKey: window?.isKeyWindow ?? true,
-            textScale: textScale,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast,
-            reduceMotion: reduceMotion,
-            glassTintAmount: glassTintAmount,
-            behindWindowLuma: resolvedBehindWindowLumaState().luma,
-            adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
-            systemAccentColor: sysAccent,
-            pressedElementID: pressedElementID,
-            pointerPositionPt: pointerPt,
-            edrHeadroom: resolvedDisplayEDRHeadroom()
+            useTextScaleOverride: false,
+            markOffscreenForPublisher: true,
+            includeEDRHeadroom: true
         )
-        renderContext.activeModalMinZOrder = activeModalMinZOrder
-        if sharedBackdropPublisher != nil {
-            renderContext.requiresOffscreenSceneTexture = true
-        }
-        if let src = sharedBackdropSource,
-           src !== sharedBackdropPublisher,
-           let tex = src.texture,
-           src.deviceRegistryID == compositor.device.registryID,
-           src.validSizePx.x > 1, src.validSizePx.y > 1 {
-            renderContext.externalGlassBackdropTexture = tex
-            renderContext.externalGlassBackdropSizePx = src.validSizePx
-            renderContext.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
-            renderContext.externalGlassBackdropScale = src.scale
-        }
-        ctrl.buildScene(
-            ctx: renderContext,
-            viewportPt: bounds.size,
-            scale: scale,
-            isLightMode: isLightMode,
-            hoveredID: hoveredElementID,
-            focusedID: visibleFocusedElementID,
-            pointerPt: pointerPt
-        )
-        if !renderContext.didConfigureScrollEdgeEffect, let scrollY = ctrl.topScrollEdgeScrollOffsetY {
-            renderContext.configureTopScrollEdgeEffect(
-                scrollOffsetY: scrollY,
-                barHeightPt: ctrl.topScrollEdgeBarHeightPt
-            )
-        }
-        drawPureMetalOverlayScroller(into: renderContext, isLightMode: isLightMode, isRTL: isRTL)
-        if let menu = activeContextMenu {
-            menu.draw(
-                into: renderContext,
-                viewportPt: bounds.size,
-                transparentOverlayBackdrop: behindWindowMode == .transparentOverlay
-            )
-        }
         var scene = renderContext.finishScene()
         renderContext.releaseFrameResources()
         ZeroKitSignposts.endFrameBuild(
             buildSignpost,
             uiInstances: scene.totalUIInstances,
-            cards: scene.totalCards,
+            cards: scene.totalQuads,
             glyphQuads: scene.totalGlyphQuads
         )
         lastSceneBuildMs = (CACurrentMediaTime() - tBuild0) * 1000.0
@@ -2297,243 +2230,6 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     /// Optional Dynamic Type text scale override (primarily for deterministic testing & `ControlContracts`).
     public var textScaleOverride: Float? = nil
-
-    /// Headless deterministic snapshot of the current controller at the current viewport & scale.
-    public func captureHeadlessSnapshot(scaleOverride: Float? = nil, timeOverride: Float? = nil) throws -> (image: CGImage, scene: RenderScene, metrics: PerfMetrics) {
-        guard !isRenderingFrame, !compositor.isEncodingFrameGraph else {
-            throw CompositorError.failedToCreateOffscreenTarget
-        }
-        isRenderingFrame = true
-        defer { isRenderingFrame = false }
-        let scale = scaleOverride ?? currentBackingScale()
-        let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
-        guard scale.isFinite, scale >= 0.5, scale <= 4.0,
-              size.width.isFinite, size.height.isFinite,
-              size.width >= 1, size.height >= 1,
-              size.width <= 8192, size.height <= 8192,
-              size.width * CGFloat(scale) <= 16384,
-              size.height * CGFloat(scale) <= 16384 else {
-            throw CompositorError.failedToCreateOffscreenTarget
-        }
-        let now = CACurrentMediaTime()
-        _ = compositor.wakeFromIdleMemoryReclaim()
-        compositor.atlas.beginFrame(now: now)
-        let isRTL = userInterfaceLayoutDirection == .rightToLeft
-        let topSafe = max(safeAreaInsets.top, controller?.minimumTopSafeAreaPt ?? 0)
-        let systemTextScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
-        let textScale = textScaleOverride.map { max(0.5, min(2.5, $0)) } ?? systemTextScale
-        let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
-        renderContext.followSystemAccent = followSystemAccent
-        renderContext.beginFrame(
-            viewportPt: size,
-            scale: scale,
-            isLightMode: isLightMode,
-            time: timeOverride ?? Float(now - startTime),
-            isRTL: isRTL,
-            leadingSafeAreaPt: effectiveLeadingSafeAreaPt,
-            trailingSafeAreaPt: effectiveTrailingSafeAreaPt,
-            topSafeAreaPt: topSafe,
-            isWindowKey: window?.isKeyWindow ?? true,
-            textScale: textScale,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast,
-            reduceMotion: reduceMotion,
-            glassTintAmount: glassTintAmount,
-            behindWindowLuma: resolvedBehindWindowLumaState().luma,
-            adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
-            systemAccentColor: sysAccent,
-            pressedElementID: pressedElementID,
-            pointerPositionPt: pointerPt
-        )
-        renderContext.activeModalMinZOrder = activeModalMinZOrder
-        if sharedBackdropPublisher != nil {
-            renderContext.requiresOffscreenSceneTexture = true
-        }
-        if let src = sharedBackdropSource,
-           src !== sharedBackdropPublisher,
-           let tex = src.texture,
-           src.deviceRegistryID == compositor.device.registryID,
-           src.validSizePx.x > 1, src.validSizePx.y > 1 {
-            renderContext.externalGlassBackdropTexture = tex
-            renderContext.externalGlassBackdropSizePx = src.validSizePx
-            renderContext.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
-            renderContext.externalGlassBackdropScale = src.scale
-        }
-        controller?.buildScene(
-            ctx: renderContext,
-            viewportPt: size,
-            scale: scale,
-            isLightMode: isLightMode,
-            hoveredID: hoveredElementID,
-            focusedID: visibleFocusedElementID,
-            pointerPt: pointerPt
-        )
-        if !renderContext.didConfigureScrollEdgeEffect, let scrollY = controller?.topScrollEdgeScrollOffsetY {
-            renderContext.configureTopScrollEdgeEffect(
-                scrollOffsetY: scrollY,
-                barHeightPt: controller?.topScrollEdgeBarHeightPt ?? 52
-            )
-        }
-        drawPureMetalOverlayScroller(into: renderContext, isLightMode: isLightMode, isRTL: isRTL)
-        if let menu = activeContextMenu {
-            menu.draw(
-                into: renderContext,
-                viewportPt: size,
-                transparentOverlayBackdrop: behindWindowMode == .transparentOverlay
-            )
-        }
-        let scene = recordSceneSensitivity(renderContext.finishScene())
-        renderContext.releaseFrameResources()
-        lastScene = scene
-        sceneGeneration &+= 1
-        syncCaretBlinkTimer()
-        let prevBackdropCopyEncoded = backdropCopyEncodedInCurrentFrame
-        backdropCopyEncodedInCurrentFrame = false
-        let (img, metrics): (CGImage, PerfMetrics)
-        let didEncodeBackdropCopy: Bool
-        do {
-            (img, metrics) = try compositor.encodeOffscreen(scene: scene)
-            didEncodeBackdropCopy = backdropCopyEncodedInCurrentFrame
-            backdropCopyEncodedInCurrentFrame = prevBackdropCopyEncoded
-        } catch {
-            backdropCopyEncodedInCurrentFrame = prevBackdropCopyEncoded
-            sharedBackdropPublisher?.clear()
-            throw error
-        }
-        if didEncodeBackdropCopy, let pub = sharedBackdropPublisher {
-            pub.publish(widthPx: img.width, heightPx: img.height, scale: scale, publisherFrameInWindowPt: convert(bounds, to: nil))
-        }
-        return (img, scene, metrics)
-    }
-
-    /// Headless full-scene GPU-only offscreen render returning an `MTLTexture` without CPU readback.
-    /// Builds a temporary `RenderScene` without mutating `lastScene`, `hitRegions`, or `sharedBackdropPublisher`.
-    /// When `waitUntilCompleted` is `false` (default), returns a `.private` texture scheduled on `compositor.commandQueue`
-    /// without blocking the CPU — ideal for transition snapshots consumed on the same command queue.
-    public func captureHeadlessTexture(
-        scaleOverride: Float? = nil,
-        timeOverride: Float? = nil,
-        pixelFormat: MTLPixelFormat? = nil,
-        waitUntilCompleted: Bool = false
-    ) -> MTLTexture? {
-        guard let ctrl = controller, !isRenderingFrame, !compositor.isEncodingFrameGraph else { return nil }
-        isRenderingFrame = true
-        defer { isRenderingFrame = false }
-        let rawScale = scaleOverride ?? currentBackingScale()
-        guard rawScale.isFinite, rawScale > 0 else { return nil }
-        let scale = max(1.0, min(8.0, rawScale))
-        let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
-        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
-        let rawPxW = (Float(size.width) * scale).rounded()
-        let rawPxH = (Float(size.height) * scale).rounded()
-        guard rawPxW.isFinite, rawPxH.isFinite, rawPxW >= 1, rawPxH >= 1, rawPxW <= 16384, rawPxH <= 16384 else { return nil }
-        let pxW = max(4, Int(rawPxW))
-        let pxH = max(4, Int(rawPxH))
-        let fmt = pixelFormat ?? (enableEDR ? .rgba16Float : .bgra8Unorm)
-        guard fmt == .bgra8Unorm || fmt == .rgba16Float else { return nil }
-        let shouldRestoreIdle = isIdleSuspended
-            || window == nil
-            || isHiddenOrHasHiddenAncestor
-            || (window?.isMiniaturized == true)
-            || (window?.occlusionState.contains(.visible) == false)
-        let now = CACurrentMediaTime()
-        _ = compositor.wakeFromIdleMemoryReclaim()
-        compositor.atlas.beginFrame(now: now)
-        let isRTL = userInterfaceLayoutDirection == .rightToLeft
-        let topSafe = max(safeAreaInsets.top, ctrl.minimumTopSafeAreaPt)
-        let systemTextScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
-        let textScale = textScaleOverride.map { max(0.5, min(2.5, $0)) } ?? systemTextScale
-        let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
-        let tempCtx = RenderContext(atlas: compositor.atlas)
-        tempCtx.theme = renderContext.theme
-        tempCtx.followSystemAccent = followSystemAccent
-        tempCtx.beginFrame(
-            viewportPt: size,
-            scale: scale,
-            isLightMode: isLightMode,
-            time: timeOverride ?? Float(now - startTime),
-            isRTL: isRTL,
-            leadingSafeAreaPt: effectiveLeadingSafeAreaPt,
-            trailingSafeAreaPt: effectiveTrailingSafeAreaPt,
-            topSafeAreaPt: topSafe,
-            isWindowKey: window?.isKeyWindow ?? true,
-            textScale: textScale,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast,
-            reduceMotion: reduceMotion,
-            glassTintAmount: glassTintAmount,
-            behindWindowLuma: resolvedBehindWindowLumaState().luma,
-            adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
-            systemAccentColor: sysAccent,
-            pressedElementID: pressedElementID,
-            pointerPositionPt: pointerPt,
-            edrHeadroom: resolvedDisplayEDRHeadroom()
-        )
-        tempCtx.activeModalMinZOrder = activeModalMinZOrder
-        if let src = sharedBackdropSource,
-           src !== sharedBackdropPublisher,
-           let tex = src.texture,
-           src.deviceRegistryID == compositor.device.registryID,
-           src.validSizePx.x > 1, src.validSizePx.y > 1 {
-            tempCtx.externalGlassBackdropTexture = tex
-            tempCtx.externalGlassBackdropSizePx = src.validSizePx
-            tempCtx.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
-            tempCtx.externalGlassBackdropScale = src.scale
-        }
-        ctrl.buildScene(
-            ctx: tempCtx,
-            viewportPt: size,
-            scale: scale,
-            isLightMode: isLightMode,
-            hoveredID: hoveredElementID,
-            focusedID: visibleFocusedElementID,
-            pointerPt: pointerPt
-        )
-        if !tempCtx.didConfigureScrollEdgeEffect, let scrollY = ctrl.topScrollEdgeScrollOffsetY {
-            tempCtx.configureTopScrollEdgeEffect(
-                scrollOffsetY: scrollY,
-                barHeightPt: ctrl.topScrollEdgeBarHeightPt
-            )
-        }
-        drawPureMetalOverlayScroller(into: tempCtx, isLightMode: isLightMode, isRTL: isRTL)
-        if let menu = activeContextMenu {
-            menu.draw(
-                into: tempCtx,
-                viewportPt: size,
-                transparentOverlayBackdrop: behindWindowMode == .transparentOverlay
-            )
-        }
-        let scene = tempCtx.finishScene()
-        tempCtx.releaseFrameResources()
-        let result = compositor.encodeOffscreenTexture(
-            scene: scene,
-            widthPx: pxW,
-            heightPx: pxH,
-            pixelFormat: fmt,
-            waitUntilCompleted: waitUntilCompleted,
-            isolateFromLiveCanvas: true
-        )?.texture
-        if shouldRestoreIdle {
-            compositor.enterIdleMemoryReclaim()
-        }
-        return result
-    }
-
-    /// Testable helper to inject a synthesized scene for Accessibility / hit-test verification.
-    public func installSceneForTesting(_ scene: RenderScene) {
-        lastScene = recordSceneSensitivity(scene)
-        sceneGeneration &+= 1
-    }
-
-    /// Deterministically advances host springs, active context menu, and overlay scroller (for headless tests).
-    public func stepAnimationsForTesting(dt: Float = 1.0 / 60.0) {
-        _ = leadingSafeAreaSpring.step(dt: dt)
-        _ = activeContextMenu?.step(dt: dt, reduceMotion: reduceMotion)
-        if activeContextMenu?.isFinishedClosing == true {
-            activeContextMenu = nil
-        }
-        _ = stepOverlayScroller(dt: dt)
-    }
 
     private func syncBehindWindowBackdropCard(for ctrl: ZeroKitPageController) {
         let bwSpec = ctrl.behindWindowBackdropSpec
@@ -2696,218 +2392,6 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     @objc public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
         toolTipStringsByTag[tag] ?? ""
-    }
-
-    private func stepOverlayScroller(dt: Float) -> Bool {
-        let style = NSScroller.preferredScrollerStyle
-        let hasScrollableContent: Bool = {
-            guard let state = controller?.verticalScrollIndicatorState,
-                  state.contentExtent > state.viewportExtent + 1.0,
-                  bounds.height > 40 else { return false }
-            return true
-        }()
-        let alwaysShow = (style == .legacy) && hasScrollableContent
-        let targetAlpha: Float = hasScrollableContent && (alwaysShow || isScrollerVisible || isScrollerHovered || isDraggingScroller) ? 1.0 : 0.0
-        let targetHover: Float = (isScrollerHovered || isDraggingScroller || alwaysShow) ? 1.0 : 0.0
-        var animating = false
-
-        if reduceMotion {
-            if scrollerAlpha != targetAlpha { scrollerAlpha = targetAlpha; animating = true }
-            if scrollerHoverProgress != targetHover { scrollerHoverProgress = targetHover; animating = true }
-        } else {
-            let alphaDur: Float = (targetAlpha > scrollerAlpha) ? 0.12 : 0.25
-            let alphaStep = max(0.001, dt / alphaDur)
-            if abs(scrollerAlpha - targetAlpha) > 0.002 {
-                scrollerAlpha = max(0, min(1, scrollerAlpha + (targetAlpha > scrollerAlpha ? alphaStep : -alphaStep)))
-                if abs(scrollerAlpha - targetAlpha) <= 0.002 { scrollerAlpha = targetAlpha }
-                else { animating = true }
-            } else {
-                scrollerAlpha = targetAlpha
-            }
-            let hoverStep = max(0.001, dt / 0.14)
-            if abs(scrollerHoverProgress - targetHover) > 0.002 {
-                scrollerHoverProgress = max(0, min(1, scrollerHoverProgress + (targetHover > scrollerHoverProgress ? hoverStep : -hoverStep)))
-                if abs(scrollerHoverProgress - targetHover) <= 0.002 { scrollerHoverProgress = targetHover }
-                else { animating = true }
-            } else {
-                scrollerHoverProgress = targetHover
-            }
-        }
-        return animating
-    }
-
-    internal func computeOverlayScrollerGeometry(isRTL: Bool) -> (track: CGRect, bgTrack: CGRect, knob: CGRect, hit: CGRect, maxOff: Float)? {
-        guard let state = controller?.verticalScrollIndicatorState,
-              state.contentExtent > state.viewportExtent + 1.0,
-              bounds.height > 40 else {
-            lastScrollerTrackRectPt = .zero
-            lastScrollerKnobRectPt = .zero
-            lastScrollerHitRectPt = .zero
-            return nil
-        }
-        let topInset = max(safeAreaInsets.top, max(state.topInsetPt, controller?.minimumTopSafeAreaPt ?? 0))
-        let bottomInset = max(0, state.bottomInsetPt)
-        let trackH = max(24, bounds.height - topInset - bottomInset - 8)
-        let trackY = topInset + 4
-        let edgeMargin: CGFloat = 3.0
-        let hoverT = CGFloat(scrollerHoverProgress)
-        let knobW: CGFloat = 6.0 + 2.5 * hoverT
-        let trackW: CGFloat = 14.0
-        let hitW: CGFloat = 17.0
-
-        let systemTrailing = isRTL ? safeAreaInsets.left : safeAreaInsets.right
-        let safeTrailing = systemTrailing.isFinite ? max(0, systemTrailing) : 0
-        let stateTrailing = state.trailingInsetPt.isFinite ? max(0, state.trailingInsetPt) : 0
-        let trailingInset = min(max(0, bounds.width - hitW), max(safeTrailing, stateTrailing))
-
-        let knobX: CGFloat = isRTL
-            ? min(max(0, bounds.width - knobW), trailingInset + edgeMargin)
-            : max(0, bounds.width - trailingInset - edgeMargin - knobW)
-        let bgTrackX: CGFloat = isRTL
-            ? min(max(0, bounds.width - trackW), trailingInset + 1.0)
-            : max(0, bounds.width - trailingInset - trackW - 1.0)
-        let hitX: CGFloat = isRTL
-            ? min(max(0, bounds.width - hitW), trailingInset)
-            : max(0, bounds.width - trailingInset - hitW)
-
-        let trackRect = CGRect(x: knobX, y: trackY, width: knobW, height: trackH)
-        let bgTrackRect = CGRect(x: bgTrackX, y: trackY - 2, width: trackW, height: trackH + 4)
-
-        let maxOff = max(1.0, state.contentExtent - state.viewportExtent)
-        let proportion = CGFloat(max(0.05, min(1.0, state.viewportExtent / state.contentExtent)))
-        let fraction = CGFloat(max(0, min(1, state.offset / maxOff)))
-        let knobH = max(32, min(trackH, trackH * proportion))
-        let travel = max(0, trackH - knobH)
-        let knobRect = CGRect(x: knobX, y: trackY + travel * fraction, width: knobW, height: knobH)
-
-        let hitRect = CGRect(x: hitX, y: trackY - 2, width: hitW, height: trackH + 4)
-
-        lastScrollerTrackRectPt = trackRect
-        lastScrollerKnobRectPt = knobRect
-        lastScrollerHitRectPt = hitRect
-        return (trackRect, bgTrackRect, knobRect, hitRect, maxOff)
-    }
-
-    internal func drawPureMetalOverlayScroller(into ctx: RenderContext, isLightMode: Bool, isRTL: Bool) {
-        guard let geom = computeOverlayScrollerGeometry(isRTL: isRTL) else { return }
-        let style = NSScroller.preferredScrollerStyle
-        let effectiveAlpha = (style == .legacy) ? 1.0 : scrollerAlpha
-        guard effectiveAlpha > 0.005 else { return }
-
-        let hoverT = scrollerHoverProgress
-        ctx.withLayer(.overlay) {
-            if hoverT > 0.01 || style == .legacy {
-                let trackStrength = (style == .legacy) ? Float(1.0) : hoverT
-                let trackFill = isLightMode
-                    ? SIMD4<Float>(0.0, 0.0, 0.0, 0.055 * trackStrength * effectiveAlpha)
-                    : SIMD4<Float>(1.0, 1.0, 1.0, 0.065 * trackStrength * effectiveAlpha)
-                let trackBorder = isLightMode
-                    ? SIMD4<Float>(0.0, 0.0, 0.0, 0.06 * trackStrength * effectiveAlpha)
-                    : SIMD4<Float>(1.0, 1.0, 1.0, 0.07 * trackStrength * effectiveAlpha)
-                ctx.addRect(geom.bgTrack, radiusPt: Float(geom.bgTrack.width * 0.5), fill: trackFill, border: trackBorder, borderWidthPt: 0.5, layer: .overlay)
-            }
-            let knobFillA: Float = isDraggingScroller ? 0.62 : (0.34 + 0.14 * hoverT)
-            let knobFill = isLightMode
-                ? SIMD4<Float>(0.0, 0.0, 0.0, (knobFillA + 0.02) * effectiveAlpha)
-                : SIMD4<Float>(1.0, 1.0, 1.0, knobFillA * effectiveAlpha)
-            let knobBorder = isLightMode
-                ? SIMD4<Float>(1.0, 1.0, 1.0, 0.36 * effectiveAlpha)
-                : SIMD4<Float>(0.0, 0.0, 0.0, 0.34 * effectiveAlpha)
-            ctx.addRect(geom.knob, radiusPt: Float(geom.knob.width * 0.5), fill: knobFill, border: knobBorder, borderWidthPt: 0.5, layer: .overlay)
-        }
-    }
-
-    internal func updateOverlayScrollerHover(at pt: CGPoint) -> Bool {
-        let isRTL = userInterfaceLayoutDirection == .rightToLeft
-        guard computeOverlayScrollerGeometry(isRTL: isRTL) != nil else {
-            isScrollerHovered = false
-            return false
-        }
-        let style = NSScroller.preferredScrollerStyle
-        let canHit = (style == .legacy) || scrollerAlpha > 0.05 || isScrollerVisible || isDraggingScroller
-        let over = canHit && lastScrollerHitRectPt.contains(pt)
-        if over != isScrollerHovered {
-            isScrollerHovered = over
-            if over {
-                scrollerFadeWorkItem?.cancel()
-                isScrollerVisible = true
-            } else {
-                scheduleOverlayScrollerFadeIfNeeded()
-            }
-            requestRender()
-        }
-        return over
-    }
-
-    private func scheduleOverlayScrollerFadeIfNeeded() {
-        let style = NSScroller.preferredScrollerStyle
-        guard style != .legacy, !isDraggingScroller, !isScrollerHovered else { return }
-        scrollerFadeWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.isDraggingScroller, !self.isScrollerHovered else { return }
-            self.isScrollerVisible = false
-            self.requestRender()
-        }
-        scrollerFadeWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: work)
-    }
-
-    internal func syncOverlayScroller(flash: Bool) {
-        let isRTL = userInterfaceLayoutDirection == .rightToLeft
-        guard computeOverlayScrollerGeometry(isRTL: isRTL) != nil else {
-            if isScrollerVisible || scrollerAlpha > 0.005 {
-                isScrollerVisible = false
-                scrollerAlpha = 0
-                isScrollerHovered = false
-                isDraggingScroller = false
-            }
-            return
-        }
-        let style = NSScroller.preferredScrollerStyle
-        let alwaysShow = (style == .legacy)
-        if alwaysShow || flash || isDraggingScroller || isScrollerHovered {
-            let wasHidden = !isScrollerVisible
-            isScrollerVisible = true
-            if wasHidden || scrollerAlpha < 0.99 {
-                requestRender()
-            }
-            if !alwaysShow {
-                scrollerFadeWorkItem?.cancel()
-                if !isDraggingScroller && !isScrollerHovered {
-                    scheduleOverlayScrollerFadeIfNeeded()
-                }
-            }
-        }
-    }
-
-    internal func handleOverlayScrollerMouseDown(at pt: CGPoint) -> Bool {
-        let isRTL = userInterfaceLayoutDirection == .rightToLeft
-        guard let geom = computeOverlayScrollerGeometry(isRTL: isRTL) else { return false }
-        let style = NSScroller.preferredScrollerStyle
-        let visible = (style == .legacy) || scrollerAlpha > 0.05 || isScrollerVisible
-        guard visible && geom.hit.contains(pt) else { return false }
-
-        isDraggingScroller = true
-        isScrollerHovered = true
-        isScrollerVisible = true
-        scrollerFadeWorkItem?.cancel()
-        if pt.y >= geom.knob.minY - 2 && pt.y <= geom.knob.maxY + 2 {
-            scrollerDragGrabOffsetY = pt.y - geom.knob.minY
-        } else {
-            scrollerDragGrabOffsetY = geom.knob.height * 0.5
-            scrubOverlayScroller(toPointY: pt.y, isRTL: isRTL)
-        }
-        requestRender(immediateWake: true)
-        return true
-    }
-
-    private func scrubOverlayScroller(toPointY pointY: CGFloat, isRTL: Bool) {
-        guard let controller, let geom = computeOverlayScrollerGeometry(isRTL: isRTL) else { return }
-        let travel = max(1.0, geom.track.height - geom.knob.height)
-        let frac = Float(max(0.0, min(1.0, (pointY - geom.track.minY - scrollerDragGrabOffsetY) / travel)))
-        controller.handleVerticalScrollIndicatorDrag(toOffset: frac * geom.maxOff, viewportPt: bounds.size)
-        syncOverlayScroller(flash: true)
-        requestRender(immediateWake: true)
     }
 
     // MARK: - Pure-Metal Context Menu Helpers
@@ -3306,7 +2790,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     @discardableResult
-    internal func recordSceneSensitivity(_ scene: RenderScene) -> RenderScene {
+    @_spi(ZeroKitAutomation) public func recordSceneSensitivity(_ scene: RenderScene) -> RenderScene {
         let activeText = controller?.activeTextInputContext
         let delegate = controller?.textInputDelegate
         sensitivityRegistry.record(

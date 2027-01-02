@@ -949,16 +949,18 @@ public final class BeyondCoreAnimationLab {
         }
 
         let rippleTuples = liquidRipples.map { (centerPt: $0.centerPt, age: $0.age, amplitude: $0.amplitude) }
-        ctx.addLiquidField(
-            boundsPt: stage,
-            shapes: sdfShapes,
-            smoothKPt: 46.0,
-            frost: liquidFrost,
-            ripples: rippleTuples,
-            opacity: 1.0,
-            clipPt: stage,
-            layer: .glassChrome
-        )
+        ctx.withOrderedGroup(layer: .glassChrome) {
+            ctx.addLiquidField(
+                boundsPt: stage,
+                shapes: sdfShapes,
+                smoothKPt: 46.0,
+                frost: liquidFrost,
+                ripples: rippleTuples,
+                opacity: 1.0,
+                clipPt: stage,
+                layer: .glassChrome
+            )
+        }
 
         // MARK: Live Interactive Control Glyphs & Hit Regions Inside Every Docked & Floating Liquid Vessel!
         // 2014 Yosemite & 2026 Liquid Glass both use live translucent vibrancy materials (dark frosted glass in Dark Mode
@@ -975,6 +977,7 @@ public final class BeyondCoreAnimationLab {
             ? SIMD4<Float>(0.34, 0.72, 1.0, 1.0)
             : (isGelEra ? SIMD4<Float>(1.0, 0.98, 0.86, 0.98) : ctx.palette.accent)
 
+        ctx.withOrderedGroup(layer: .glassChrome) {
         for orb in liquidOrbs {
             let absX = cx + orb.pos.x
             let absY = cy + orb.pos.y
@@ -1020,6 +1023,7 @@ public final class BeyondCoreAnimationLab {
                 ctx.drawText(orb.label, xPt: absX - lw * 0.5, yPt: absY + 8.5, role: .semibold, sizePt: 10.5, color: retroInk, clipPt: stage, layer: .glassChrome)
             }
             ctx.registerHit(HitRegion(id: "lab7_orb_\(orb.id)", rectPt: hitR, clipRectPt: stage, zOrder: 45, role: .button, label: orb.label))
+        }
         }
     }
 

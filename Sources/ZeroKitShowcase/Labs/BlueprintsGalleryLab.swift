@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitAutomation
 import ZeroKitMac
 import ZeroKitUI
 import ZeroKitBlocks
@@ -387,6 +388,13 @@ public final class BlueprintsGalleryLab {
             )
             formControls.draw(into: ctx, boundsPt: cardRect, hoveredID: hoveredID, focusedID: focusedID)
         case .behaviorsProof:
+            behaviorsProof.wrapSkinDraw = { skin, body in
+                if skin == .glass {
+                    body()
+                } else {
+                    ctx.withoutStyleTransform(body)
+                }
+            }
             behaviorsProof.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         }
     }

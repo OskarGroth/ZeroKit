@@ -498,12 +498,6 @@ public enum MacPushButtonStyle: Sendable {
     case destructiveProminent
 }
 
-public enum MacCheckboxState: Int, Sendable {
-    case off = 0
-    case on = 1
-    case mixed = 2
-}
-
 public extension RenderContext {
 
     /// Emits a native macOS 8-spoke indeterminate `NSProgressIndicator` spinner (mode 6 GPU SDF).
@@ -830,7 +824,7 @@ public extension RenderContext {
         id: String,
         origin: CGPoint,
         label: String,
-        state: MacCheckboxState,
+        state: CheckState,
         isPressed: Bool = false,
         isFocused: Bool = false,
         isEnabled: Bool = true,
@@ -1548,7 +1542,7 @@ public enum MacOSControls {
         id: String,
         origin: CGPoint,
         label: String,
-        state: MacCheckboxState,
+        state: CheckState,
         isPressed: Bool = false,
         isFocused: Bool = false,
         isEnabled: Bool = true,

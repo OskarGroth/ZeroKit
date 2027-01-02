@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+import ZeroKitUI
 import simd
 
 /// Copy-and-own Blueprint 3: Virtualized Masonry Grid + 120 Hz Hero Lightbox Morph (~145 LOC).

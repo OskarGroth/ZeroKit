@@ -7,7 +7,7 @@ import simd
 ///
 /// Pure `ZeroKitCore` (zero AppKit/UIKit/SwiftUI). Unifies neighboring Liquid Glass capsules or morphs
 /// a glass trigger button smoothly into an expanded search field, toolbar group, or anchored popover
-/// using GPU smooth-minimum SDF metaball blending (`addLiquidMetaball` / `addLiquidField`).
+/// using GPU smooth-minimum SDF blending (`addLiquidField`).
 ///
 /// Automatically falls back to crisp flat shapes under `ctx.reduceTransparency` or `!ctx.isWindowKey`,
 /// and uses standard single-shape `addLiquidGlass` at rest (`progress <= 0.002 || progress >= 0.998`)
@@ -77,14 +77,30 @@ public enum GlassEffectContainer {
         )
         let radA = min(from.radiusPt * Float(scaleA), Float(min(rectA.width, rectA.height) * 0.5))
         let radB = min(to.radiusPt * Float(scaleB), Float(min(rectB.width, rectB.height) * 0.5))
-        let bridgeK = smoothKPt * sinf(p * Float.pi)
+        let bridgeK = max(8.0, smoothKPt * sinf(p * Float.pi))
+        let pad = CGFloat(max(12.0, bridgeK * 0.8))
+        let bounds = rectA.union(rectB).insetBy(dx: -pad, dy: -pad)
+        let shapes: [(centerPt: SIMD2<Float>, halfSizePt: SIMD2<Float>, radiusPt: Float, angleRad: Float)] = [
+            (
+                centerPt: SIMD2<Float>(Float(rectA.midX), Float(rectA.midY)),
+                halfSizePt: SIMD2<Float>(Float(rectA.width * 0.5), Float(rectA.height * 0.5)),
+                radiusPt: radA,
+                angleRad: 0
+            ),
+            (
+                centerPt: SIMD2<Float>(Float(rectB.midX), Float(rectB.midY)),
+                halfSizePt: SIMD2<Float>(Float(rectB.width * 0.5), Float(rectB.height * 0.5)),
+                radiusPt: radB,
+                angleRad: 0
+            )
+        ]
 
-        ctx.addLiquidMetaball(
-            rectA: rectA,
-            radiusAPt: radA,
-            rectB: rectB,
-            radiusBPt: radB,
-            smoothKPt: max(8.0, bridgeK),
+        let resolvedFrost: Float = tint.map { max(0.0, min(1.0, $0.w)) } ?? (ctx.reduceTransparency ? 1.0 : 0.10)
+        ctx.addLiquidField(
+            boundsPt: bounds,
+            shapes: shapes,
+            smoothKPt: bridgeK,
+            frost: resolvedFrost,
             tint: tint,
             strength: ctx.themeGlassStrength(1.0),
             clipPt: clipPt,
@@ -130,6 +146,7 @@ public enum GlassEffectContainer {
             shapes: shapes,
             smoothKPt: smoothKPt,
             frost: frost,
+            strength: ctx.themeGlassStrength(1.0),
             clipPt: clipPt,
             layer: layer
         )
