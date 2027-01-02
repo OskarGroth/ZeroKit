@@ -4347,6 +4347,7 @@ public final class ShowcaseController: ZeroKitPageController {
             swiftUIModel.swiftUIGridPausedForZeroKitTest = false
         }
         lab7Motion.cancelActiveSwipeGesture()
+        lab6Grid.magnification.reset()
         if activeTab != tab {
             unmarkOutgoingTextEditors()
         }
@@ -4746,6 +4747,7 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             if lab6Grid.handleAction(id: id) {
                 if lab6Grid.viewMode != .gallery {
+                    lab6Grid.magnification.reset()
                     if isGridScrollTestRunning { stopGridScrollTest() }
                     if isSwiftUIGridScrollTestRunning { stopSwiftUIGridTest() }
                     if isResizeTortureRunning { stopResizeTorture(restoreFrame: true) }
@@ -5514,6 +5516,7 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {
+        guard !showCommandPalette else { return }
         if activeTab == .infiniteCanvas {
             lab14Canvas.handlePinch(magnificationDelta: magnificationDelta, pointerPt: canvasView?.pointerPt)
             return
@@ -5528,6 +5531,13 @@ public final class ShowcaseController: ZeroKitPageController {
         }
         if isCalendarActive {
             lab13Calendar.handlePinch(delta: magnificationDelta, pointerPt: canvasView?.pointerPt)
+            return
+        }
+        if activeTab == .collectionGrid && lab6Grid.viewMode == .gallery {
+            lab6Grid.handlePinch(magnificationDelta: magnificationDelta, phase: phase, pointerPt: canvasView?.pointerPt)
+            if swiftUIModel.gridThumbnailSizeNorm != lab6Grid.thumbnailSizeNorm {
+                swiftUIModel.gridThumbnailSizeNorm = lab6Grid.thumbnailSizeNorm
+            }
             return
         }
         guard activeTab == .virtualFeedPinch else { return }
@@ -5958,6 +5968,14 @@ public final class ShowcaseController: ZeroKitPageController {
     public func openCommandPalette() {
         guard !showCommandPalette else { return }
         lab7Motion.cancelActiveSwipeGesture()
+        lab6Grid.magnification.reset()
+        let now = CACurrentMediaTime()
+        if lab3Markdown.fontScaleSpring.isGestureDriven {
+            lab3Markdown.handlePinch(delta: 0, phase: .cancelled, timestamp: now)
+        }
+        if lab8Sheet.zoomSpring.isGestureDriven {
+            lab8Sheet.handlePinch(delta: 0, phase: .cancelled, timestamp: now)
+        }
         unmarkOutgoingTextEditors()
         if focusedEditorID != "cmd_palette_input" {
             savedEditorIDBeforePalette = focusedEditorID

@@ -1009,6 +1009,23 @@ public final class RenderContext {
         body()
     }
 
+    /// Scales all GPU primitives and `HitRegion`s emitted inside `body` using an `ElasticMagnification`
+    /// state pivoted around `pivotPt` (defaulting to the center of `boundsPt`). Zero-cost fast path
+    /// when settled at `1.0`, with zero `GlyphAtlas` churn or CoreText hinting jitter.
+    public func withElasticMagnification(
+        _ magnification: ElasticMagnification,
+        in boundsPt: CGRect,
+        pivotPt: CGPoint? = nil,
+        _ body: () -> Void
+    ) {
+        guard magnification.isVisualTransformActive else {
+            body()
+            return
+        }
+        let pivot = pivotPt ?? CGPoint(x: boundsPt.midX, y: boundsPt.midY)
+        withRigidBody(pivotPt: pivot, scale: magnification.scale, body)
+    }
+
     /// Mirrors `rect` horizontally inside `container` (defaulting to `contentBoundsPt`) when `isRTL == true`.
     @inline(__always)
     public func rtlRect(_ rect: CGRect, in container: CGRect? = nil) -> CGRect {
