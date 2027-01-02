@@ -112,6 +112,8 @@ public final class ZeroKitWindow: NSWindow {
     private nonisolated(unsafe) var customChromeObservers: [NSObjectProtocol] = []
     private var suppressNativeTitlebarDoubleClick: Bool = false
     private var didPerformDragInEvent: Bool = false
+    private var priorCustomChromeIsOpaque: Bool?
+    private var priorCustomChromeBackgroundColor: NSColor?
 
     /// Controls whether window close/miniaturize/zoom buttons (native in unified mode, or pure-Metal
     /// in custom chrome mode) are visible.
@@ -119,6 +121,10 @@ public final class ZeroKitWindow: NSWindow {
         didSet {
             guard nativeWindowButtonsVisible != oldValue else { return }
             if hasCustomWindowChrome {
+                if !showsCustomStoplights {
+                    trackedStoplight = nil
+                    isTrackedStoplightInside = false
+                }
                 syncCustomStoplightTrackingHost()
                 requestTopCanvasRender()
             } else {
@@ -188,13 +194,19 @@ public final class ZeroKitWindow: NSWindow {
         if hasUnifiedToolbarChrome {
             disableUnifiedToolbarChrome()
         }
+        if !hasCustomWindowChrome {
+            priorCustomChromeIsOpaque = super.isOpaque
+            priorCustomChromeBackgroundColor = super.backgroundColor
+        }
         styleMask.insert(.fullSizeContentView)
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isMovable = true
         isMovableByWindowBackground = false
         acceptsMouseMovedEvents = true
-        if !collectionBehavior.contains(.fullScreenPrimary) && !collectionBehavior.contains(.fullScreenAuxiliary) {
+        if !collectionBehavior.contains(.fullScreenPrimary)
+            && !collectionBehavior.contains(.fullScreenAuxiliary)
+            && !collectionBehavior.contains(.fullScreenNone) {
             collectionBehavior.insert(.fullScreenPrimary)
         }
         if customChromeStyle == style {
@@ -301,8 +313,10 @@ public final class ZeroKitWindow: NSWindow {
                 btn.isHidden = !nativeWindowButtonsVisible
             }
         }
-        super.isOpaque = true
-        super.backgroundColor = .windowBackgroundColor
+        super.isOpaque = priorCustomChromeIsOpaque ?? true
+        super.backgroundColor = priorCustomChromeBackgroundColor ?? .windowBackgroundColor
+        priorCustomChromeIsOpaque = nil
+        priorCustomChromeBackgroundColor = nil
         ensureTitlebarContainerAboveContent()
         invalidateShadow()
     }
@@ -351,6 +365,10 @@ public final class ZeroKitWindow: NSWindow {
     private func syncCustomStoplightTrackingHost() {
         guard let cv = contentView, let style = customChromeStyle, showsCustomStoplights else {
             if isStoplightGroupHovered { isStoplightGroupHovered = false }
+            if trackedStoplight != nil {
+                trackedStoplight = nil
+                isTrackedStoplightInside = false
+            }
             stoplightTrackingHost?.removeFromSuperview()
             stoplightTrackingHost = nil
             return
@@ -395,6 +413,33 @@ public final class ZeroKitWindow: NSWindow {
             return primary
         }
         return nil
+    }
+
+    /// Finds the frontmost visible `ZeroKitCanvasView` whose bounds contain `windowPt`
+    /// (and whose controller accepts hit-testing at that point), falling back to `activeTopCanvasView()`.
+    private func canvasView(atWindowPoint windowPt: NSPoint) -> ZeroKitCanvasView? {
+        if let containing = Self.findTopmostCanvasView(in: contentView, containingWindowPoint: windowPt) {
+            return containing
+        }
+        return activeTopCanvasView()
+    }
+
+    /// Returns `true` when any visible `ZeroKitCanvasView` currently owns the window via an open
+    /// modal, popover, or context menu (so custom window stoplights must yield to modal/menu dismissal).
+    private func hasBlockingModalOrContextMenu() -> Bool {
+        Self.containsBlockingModalOrContextMenu(in: contentView)
+    }
+
+    private static func containsBlockingModalOrContextMenu(in view: NSView?) -> Bool {
+        guard let view, !view.isHidden else { return false }
+        if let cv = view as? ZeroKitCanvasView,
+           cv.activeModalMinZOrder != nil || cv.isContextMenuOpen {
+            return true
+        }
+        for sub in view.subviews.reversed() {
+            if containsBlockingModalOrContextMenu(in: sub) { return true }
+        }
+        return false
     }
 
     private func topLeftWindowPoint(from eventLocationInWindow: NSPoint) -> CGPoint {
@@ -463,6 +508,13 @@ public final class ZeroKitWindow: NSWindow {
     public override var contentView: NSView? {
         didSet {
             if hasCustomWindowChrome {
+                if let old = oldValue, old !== contentView, let oldLayer = old.layer {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    oldLayer.cornerRadius = 0
+                    oldLayer.masksToBounds = false
+                    CATransaction.commit()
+                }
                 applyCustomWindowShape()
             } else {
                 ensureTitlebarContainerAboveContent()
@@ -599,27 +651,36 @@ public final class ZeroKitWindow: NSWindow {
         // Custom ZeroKit window chrome path (zero NSToolbar + pure-Metal stoplights + native shadow & rim).
         if let style = customChromeStyle {
             if let tracked = trackedStoplight {
-                let pt = topLeftWindowPoint(from: event.locationInWindow)
-                let frames = style.stoplightFramesPt
-                switch event.type {
-                case .leftMouseDragged:
-                    let inside = frames[tracked.rawValue].contains(pt)
-                    if inside != isTrackedStoplightInside {
-                        isTrackedStoplightInside = inside
-                        requestTopCanvasRender()
-                    }
-                    return
-                case .leftMouseUp:
-                    let inside = frames[tracked.rawValue].contains(pt)
+                if !showsCustomStoplights || hasBlockingModalOrContextMenu() {
                     trackedStoplight = nil
                     isTrackedStoplightInside = false
                     requestTopCanvasRender()
-                    if inside {
-                        activateCustomStoplight(tracked, modifiers: event.modifierFlags)
+                } else {
+                    let pt = topLeftWindowPoint(from: event.locationInWindow)
+                    let frames = style.stoplightFramesPt
+                    switch event.type {
+                    case .leftMouseDragged:
+                        let inside = frames[tracked.rawValue].contains(pt)
+                        if inside != isTrackedStoplightInside {
+                            isTrackedStoplightInside = inside
+                            requestTopCanvasRender()
+                        }
+                        return
+                    case .leftMouseUp:
+                        let inside = frames[tracked.rawValue].contains(pt)
+                        let stillValid = showsCustomStoplights
+                            && !hasBlockingModalOrContextMenu()
+                            && customStoplight(atTopLeftPoint: pt) == tracked
+                        trackedStoplight = nil
+                        isTrackedStoplightInside = false
+                        requestTopCanvasRender()
+                        if inside && stillValid {
+                            activateCustomStoplight(tracked, modifiers: event.modifierFlags)
+                        }
+                        return
+                    default:
+                        break
                     }
-                    return
-                default:
-                    break
                 }
             }
 
@@ -629,7 +690,8 @@ public final class ZeroKitWindow: NSWindow {
 
             case .leftMouseDown:
                 let topLeftPt = topLeftWindowPoint(from: event.locationInWindow)
-                if let kind = customStoplight(atTopLeftPoint: topLeftPt) {
+                if !hasBlockingModalOrContextMenu(),
+                   let kind = customStoplight(atTopLeftPoint: topLeftPt) {
                     trackedStoplight = kind
                     isTrackedStoplightInside = true
                     isStoplightGroupHovered = true
@@ -641,27 +703,33 @@ public final class ZeroKitWindow: NSWindow {
                 // Empty titlebar drag regions accept first mouse via `ZeroKitCanvasView.acceptsFirstMouse(for:)`
                 // (with fallback to `performDrag` if a non-ZeroKit view sits on top); inactive toolbar buttons
                 // briefly guard `isMovable = false` around `super.sendEvent` so `NSThemeFrame` never moves the window.
-                if !isKeyWindow, event.clickCount == 1, let cv = activeTopCanvasView() {
+                if !isKeyWindow, event.clickCount == 1, topLeftPt.y >= 0, topLeftPt.y <= style.topBarHeightPt,
+                   let cv = canvasView(atWindowPoint: event.locationInWindow) {
                     let pt = cv.convert(event.locationInWindow, from: nil)
-                    if pt.y >= 0 && pt.y <= style.topBarHeightPt {
-                        let isDragRegion = cv.activeModalMinZOrder == nil
-                            && !ZeroKitWindowStoplights.containsGroup(pointPt: pt, window: self)
-                            && (cv.controller?.isWindowDragRegion(pointPt: pt) ?? false)
-                        if isDragRegion {
-                            let originBefore = frame.origin
-                            didPerformDragInEvent = false
-                            super.sendEvent(event)
-                            if !didPerformDragInEvent && frame.origin == originBefore && (NSEvent.pressedMouseButtons & 1) != 0 {
-                                performDrag(with: event)
-                            }
-                            return
-                        } else {
-                            let prevMovable = isMovable
-                            isMovable = false
-                            defer { isMovable = prevMovable }
-                            super.sendEvent(event)
-                            return
+                    let hitsInteractiveControl: Bool = {
+                        guard let hit = cv.lastScene?.hitTest(pointPt: pt, minZOrder: cv.activeModalMinZOrder) else {
+                            return false
                         }
+                        return hit.isInteractive && hit.role != .group
+                    }()
+                    let isDragRegion = !hasBlockingModalOrContextMenu()
+                        && !hitsInteractiveControl
+                        && !ZeroKitWindowStoplights.containsGroup(pointPt: topLeftPt, window: self)
+                        && (cv.controller?.isWindowDragRegion(pointPt: pt) ?? false)
+                    if isDragRegion {
+                        let originBefore = frame.origin
+                        didPerformDragInEvent = false
+                        super.sendEvent(event)
+                        if !didPerformDragInEvent && frame.origin == originBefore && (NSEvent.pressedMouseButtons & 1) != 0 {
+                            performDrag(with: event)
+                        }
+                        return
+                    } else {
+                        let prevMovable = isMovable
+                        isMovable = false
+                        defer { isMovable = prevMovable }
+                        super.sendEvent(event)
+                        return
                     }
                 }
 
@@ -727,6 +795,20 @@ public final class ZeroKitWindow: NSWindow {
             if let found = findTopmostCanvasView(in: sub) { return found }
         }
         return view as? ZeroKitCanvasView
+    }
+
+    private static func findTopmostCanvasView(in view: NSView?, containingWindowPoint windowPt: NSPoint) -> ZeroKitCanvasView? {
+        guard let view, !view.isHidden else { return nil }
+        for sub in view.subviews.reversed() {
+            if let found = findTopmostCanvasView(in: sub, containingWindowPoint: windowPt) { return found }
+        }
+        if let cv = view as? ZeroKitCanvasView {
+            let localPt = cv.convert(windowPt, from: nil)
+            if cv.bounds.contains(localPt), (cv.controller?.hitTestContains(pointPt: localPt) ?? true) {
+                return cv
+            }
+        }
+        return nil
     }
 
     private static func findCanvasView(in view: NSView?) -> ZeroKitCanvasView? {

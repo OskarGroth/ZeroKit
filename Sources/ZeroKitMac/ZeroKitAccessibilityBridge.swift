@@ -846,7 +846,8 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
         guard isValid, let r = region else { return false }
         switch selector {
         case #selector(accessibilityPerformPress):
-            return r.isInteractive && r.isEnabled
+            let isWindowStoplight = r.actionID.hasPrefix(ZeroKitWindowStoplights.actionPrefix)
+            return (r.isInteractive || isWindowStoplight) && r.isEnabled
         case #selector(accessibilityPerformShowMenu):
             return r.supportsContextMenu && r.isEnabled
         case #selector(accessibilityPerformIncrement), #selector(accessibilityPerformDecrement):
@@ -896,7 +897,12 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     public override func accessibilityPerformPress() -> Bool {
         guard let host = hostView,
               let r = bridge?.validateElement(self, requireEnabled: true),
-              r.isEnabled, r.isInteractive else { return false }
+              r.isEnabled else { return false }
+        if r.actionID.hasPrefix(ZeroKitWindowStoplights.actionPrefix) {
+            guard host.activeModalMinZOrder == nil, !host.isContextMenuOpen else { return false }
+            return ZeroKitWindowStoplights.handleAction(r.actionID, window: host.window)
+        }
+        guard r.isInteractive else { return false }
         host.performAccessibilityPress(regionID: r.id, actionID: r.actionID, centerPt: r.screenCenterPt)
         return true
     }

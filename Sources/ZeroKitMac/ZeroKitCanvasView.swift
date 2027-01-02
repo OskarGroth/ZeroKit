@@ -675,10 +675,19 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         if let event,
            let zkw = window as? ZeroKitWindow,
            zkw.hasCustomWindowChrome,
-           activeModalMinZOrder == nil {
+           activeModalMinZOrder == nil,
+           !isContextMenuOpen {
+            let winTopLeft = CGPoint(x: event.locationInWindow.x, y: zkw.frame.height - event.locationInWindow.y)
+            guard !ZeroKitWindowStoplights.containsGroup(pointPt: winTopLeft, window: zkw) else {
+                return super.acceptsFirstMouse(for: event)
+            }
             let pt = convert(event.locationInWindow, from: nil)
-            if !ZeroKitWindowStoplights.containsGroup(pointPt: pt, window: zkw),
-               controller?.isWindowDragRegion(pointPt: pt) == true {
+            if let hit = lastScene?.hitTest(pointPt: pt, minZOrder: nil),
+               hit.isInteractive,
+               hit.role != .group {
+                return super.acceptsFirstMouse(for: event)
+            }
+            if controller?.isWindowDragRegion(pointPt: pt) == true {
                 return true
             }
         }

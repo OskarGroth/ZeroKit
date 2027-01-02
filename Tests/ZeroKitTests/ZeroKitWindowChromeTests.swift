@@ -11,6 +11,7 @@ private final class CustomChromeTestController: ZeroKitPageController {
     weak var hostWindow: NSWindow?
     var dragRegion = CGRect(x: 200, y: 0, width: 400, height: 52)
     var buttonRect = CGRect(x: 110, y: 10, width: 32, height: 32)
+    var modalMinZOrder: Int?
     var buttonClickCount = 0
 
     func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
@@ -267,6 +268,131 @@ final class ZeroKitWindowChromeTests: XCTestCase {
         let hiddenScene = ctx.finishScene()
         XCTAssertTrue(hiddenScene.hitRegions.filter { $0.actionID.hasPrefix(ZeroKitWindowStoplights.actionPrefix) }.isEmpty)
         win.close()
+    }
+
+    func testModalOwnershipVoiceOverPressFullScreenNoneAndVisibilityCancellation() throws {
+        // 1. Preserve explicit .fullScreenNone without creating invalid mutually exclusive collectionBehavior.
+        let nonFSWin = ZeroKitWindow(contentRect: NSRect(x: 100, y: 100, width: 640, height: 420), title: "No FullScreen")
+        nonFSWin.collectionBehavior = [.fullScreenNone]
+        nonFSWin.enableCustomWindowChrome(.macOSUnified)
+        XCTAssertTrue(nonFSWin.collectionBehavior.contains(.fullScreenNone))
+        XCTAssertFalse(nonFSWin.collectionBehavior.contains(.fullScreenPrimary))
+        nonFSWin.close()
+
+        // 2. Stoplights yield to active modal / context menu, cancel capture if hidden mid-press,
+        //    and support VoiceOver accessibilityPerformPress while staying excluded from Tab loops.
+        let win = ZeroKitWindow(contentRect: NSRect(x: 120, y: 120, width: 640, height: 420), title: "Modal & AX Stoplights")
+        let cv = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+        let controller = CustomChromeTestController()
+        controller.hostWindow = win
+        // Deliberately mark entire top bar as draggable to verify interactive scene hits still win!
+        controller.dragRegion = CGRect(x: 0, y: 0, width: 640, height: 52)
+        cv.controller = controller
+        win.contentView = cv
+        win.enableCustomWindowChrome(.macOSUnified)
+
+        // Build and install a scene so cv.lastScene has the interactive toolbar button and stoplights, and AX bridge is synced.
+        func installCurrentScene() {
+            let ctx = cv.renderContext
+            let vp = CGSize(width: 640, height: 420)
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false)
+            controller.buildScene(
+                ctx: ctx,
+                viewportPt: vp,
+                scale: 2.0,
+                isLightMode: false,
+                hoveredID: nil,
+                focusedID: nil,
+                pointerPt: CGPoint(x: 26, y: 26)
+            )
+            cv.installSceneForTesting(ctx.finishScene())
+        }
+        installCurrentScene()
+
+        // Interactive toolbar button inside an otherwise-draggable top bar must NOT accept first mouse as a drag.
+        let btnEvt = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: 122, y: win.frame.height - 20),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: win.windowNumber,
+            context: nil,
+            eventNumber: 10,
+            clickCount: 1,
+            pressure: 1
+        ))
+        XCTAssertFalse(cv.acceptsFirstMouse(for: btnEvt))
+
+        // Stoplight group must NOT accept first mouse as a drag even when controller.dragRegion covers x=0..640.
+        let stoplightEvt = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: 26, y: win.frame.height - 26),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: win.windowNumber,
+            context: nil,
+            eventNumber: 11,
+            clickCount: 1,
+            pressure: 1
+        ))
+        XCTAssertFalse(cv.acceptsFirstMouse(for: stoplightEvt))
+
+        // When a modal owns the window (activeModalMinZOrder != nil), stoplight mouseDown must NOT capture.
+        controller.modalMinZOrder = 4000
+        win.sendEvent(stoplightEvt)
+        XCTAssertNil(win.trackedStoplight, "Stoplights must yield while an active modal owns the window")
+
+        // Clear modal: mouseDown on close stoplight captures; hiding buttons mid-press cancels capture cleanly.
+        controller.modalMinZOrder = nil
+        win.sendEvent(stoplightEvt)
+        XCTAssertEqual(win.trackedStoplight, .close)
+        win.nativeWindowButtonsVisible = false
+        XCTAssertNil(win.trackedStoplight, "Hiding custom stoplights must cancel any in-flight press capture")
+        win.nativeWindowButtonsVisible = true
+
+        // VoiceOver AX element for Close stoplight must allow accessibilityPerformPress and execute cleanly.
+        installCurrentScene()
+        let axChildren = (cv.accessibilityChildren() as? [ZeroKitAXElement]) ?? []
+        let closeAX = try XCTUnwrap(axChildren.first { $0.regionID == "ax-\(ZeroKitWindowStoplights.closeActionID)" })
+        XCTAssertTrue(closeAX.isAccessibilitySelectorAllowed(#selector(NSAccessibilityElement.accessibilityPerformPress)))
+
+        // While modal owns the window, VoiceOver press on a stoplight is blocked.
+        controller.modalMinZOrder = 4000
+        XCTAssertFalse(closeAX.accessibilityPerformPress())
+        controller.modalMinZOrder = nil
+
+        // When no modal owns the window, VoiceOver press routes cleanly to window.performClose(_:).
+        final class CloseSpyDelegate: NSObject, NSWindowDelegate {
+            var closeRequested = false
+            func windowShouldClose(_ sender: NSWindow) -> Bool {
+                closeRequested = true
+                return false
+            }
+        }
+        let closeSpy = CloseSpyDelegate()
+        win.delegate = closeSpy
+        XCTAssertTrue(closeAX.accessibilityPerformPress())
+        XCTAssertTrue(closeSpy.closeRequested)
+        win.delegate = nil
+
+        // Replacing contentView clears the old contentView's corner mask.
+        let replacement = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+        win.contentView = replacement
+        XCTAssertEqual(cv.layer?.cornerRadius, 0)
+        XCTAssertEqual(cv.layer?.masksToBounds, false)
+        XCTAssertEqual(replacement.layer?.cornerRadius, ZeroKitWindowChromeStyle.macOSUnified.cornerRadiusPt)
+
+        // Prior transparent backing is preserved on disableCustomWindowChrome().
+        let glassWin = ZeroKitWindow(contentRect: NSRect(x: 120, y: 120, width: 400, height: 300), title: "Glass Restore")
+        glassWin.isOpaque = false
+        glassWin.backgroundColor = .clear
+        glassWin.enableCustomWindowChrome(.macOSUnified)
+        glassWin.disableCustomWindowChrome()
+        XCTAssertFalse(glassWin.isOpaque)
+        XCTAssertEqual(glassWin.backgroundColor, .clear)
+
+        win.close()
+        glassWin.close()
     }
 }
 #endif
