@@ -725,7 +725,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             behindWindowLuma: resolvedBehindWindowLumaState().luma,
             adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
-            pressedElementID: pressedElementID
+            pressedElementID: pressedElementID,
+            pointerPositionPt: pointerPt
         )
         tempCtx.activeModalMinZOrder = activeModalMinZOrder
         ctrl.buildScene(
@@ -2122,6 +2123,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
             pressedElementID: pressedElementID,
+            pointerPositionPt: pointerPt,
             edrHeadroom: resolvedDisplayEDRHeadroom()
         )
         renderContext.activeModalMinZOrder = activeModalMinZOrder
@@ -2333,7 +2335,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             behindWindowLuma: resolvedBehindWindowLumaState().luma,
             adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
-            pressedElementID: pressedElementID
+            pressedElementID: pressedElementID,
+            pointerPositionPt: pointerPt
         )
         renderContext.activeModalMinZOrder = activeModalMinZOrder
         if sharedBackdropPublisher != nil {
@@ -2456,6 +2459,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
             pressedElementID: pressedElementID,
+            pointerPositionPt: pointerPt,
             edrHeadroom: resolvedDisplayEDRHeadroom()
         )
         tempCtx.activeModalMinZOrder = activeModalMinZOrder
@@ -3536,6 +3540,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 isTrackingHitInside = inside
                 hoveredElementID = inside ? tAction : nil
                 requestRender(immediateWake: true)
+            } else if inside {
+                // Keep pointer-localized interactive glass glow tracking the cursor at 120 Hz while dragging inside a pressed button.
+                requestRender()
             }
             return
         }

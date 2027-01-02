@@ -28,6 +28,9 @@ public enum ButtonAtom {
         isFocused: Bool = false,
         isSelected: Bool = false,
         isDisabled: Bool = false,
+        pressProgress: Float? = nil,
+        rippleProgress: Float = 0.0,
+        pointerPt: CGPoint? = nil,
         fontSizePt: CGFloat = 12.5,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
@@ -38,7 +41,8 @@ public enum ButtonAtom {
         let defaultR = min(Float(rectPt.height) * 0.5, ctx.themeRadius(9))
         let radius = cornerRadiusPt.map { ctx.themeRadius($0) } ?? defaultR
         let alphaMul: Float = isDisabled ? 0.45 : 1.0
-        let delta: Float = isDisabled ? 0 : (isPressed ? -0.07 : (isHovered ? 0.05 : 0))
+        let rawPressed = isPressed || (ctx.pressedElementID == id)
+        let delta: Float = isDisabled ? 0 : (rawPressed ? -0.07 : (isHovered ? 0.05 : 0))
 
         func shift(_ col: SIMD4<Float>, by d: Float) -> SIMD4<Float> {
             let shifted = d == 0 ? col : OKLab.shiftLightness(col, deltaL: d)
@@ -71,41 +75,100 @@ public enum ButtonAtom {
             }
             labelInk = ctx.ink(.primary, on: .palette).withOpacity(alphaMul)
         case .glass:
-            // Pure canonical Apple Liquid Glass (zero opaque `glassTint` washout, zero flat `glassBorder` stroke).
-            let glassStateTint: SIMD4<Float>?
-            if isPressed {
-                glassStateTint = pal.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.12)
-            } else if isHovered {
-                glassStateTint = pal.isLight ? SIMD4<Float>(0, 0, 0, 0.04) : SIMD4<Float>(1, 1, 1, 0.06)
-            } else {
-                glassStateTint = customFill
-            }
-            let focusBorder: SIMD4<Float>? = isFocused
+            let isKey = ctx.isWindowKey
+            let isFlatGlass = !isKey || ctx.reduceTransparency
+            let effHovered = isKey && !isDisabled && isHovered
+            let effPressed = isKey && !isDisabled && rawPressed
+            let pPress: Float = (isKey && !isDisabled && !isFlatGlass)
+                ? max(0, min(1, pressProgress ?? (effPressed ? 1.0 : 0.0)))
+                : 0.0
+            let effRipple: Float = (isKey && !isDisabled && !isFlatGlass && !ctx.reduceMotion && rippleProgress.isFinite)
+                ? max(0, min(1, rippleProgress))
+                : 0.0
+            // Exact live macOS 27.0.1 `.buttonStyle(.glass)` uniform press scale: `1 + (2.5 / max(w, h)) * pPress`.
+            let pressScale: CGFloat = (pPress > 0.002 && !ctx.reduceMotion)
+                ? (1.0 + (2.5 / max(rectPt.width, rectPt.height, 1.0)) * CGFloat(pPress))
+                : 1.0
+            let glassRect: CGRect = (pressScale > 1.0001)
+                ? CGRect(
+                    x: rectPt.midX - rectPt.width * pressScale * 0.5,
+                    y: rectPt.midY - rectPt.height * pressScale * 0.5,
+                    width: rectPt.width * pressScale,
+                    height: rectPt.height * pressScale
+                )
+                : rectPt
+            let glassR: Float = (pressScale > 1.0001)
+                ? min(Float(glassRect.height) * 0.5, radius * Float(pressScale))
+                : radius
+            let focusBorder: SIMD4<Float>? = (isFocused && isKey)
                 ? SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, 0.92)
                 : nil
-            ctx.addSoftShadow(
-                rectPt,
-                radiusPt: radius,
-                sigmaPt: 8,
-                offsetYPt: 3,
-                color: SIMD4<Float>(0, 0, 0, pal.isLight ? 0.08 : 0.24),
-                opacity: alphaMul,
-                occluderOpaque: true,
-                clipPt: clipPt,
-                layer: targetLayer
-            )
-            ctx.addLiquidGlass(
-                rectPt,
-                radiusPt: radius,
-                tint: glassStateTint,
-                border: focusBorder,
-                borderWidthPt: isFocused ? 2.0 : 0.0,
-                strength: ctx.themeGlassStrength(1.0),
-                opacity: alphaMul,
-                clipPt: clipPt,
-                layer: targetLayer
-            )
-            labelInk = ctx.glassInk(.primary).withOpacity(alphaMul)
+
+            if isFlatGlass {
+                var flatFill: SIMD4<Float>
+                if isKey && effPressed {
+                    flatFill = pal.isLight ? SIMD4<Float>(0.82, 0.82, 0.82, alphaMul) : SIMD4<Float>(0.32, 0.32, 0.32, alphaMul)
+                } else if isKey && effHovered {
+                    flatFill = pal.isLight ? SIMD4<Float>(0.90, 0.90, 0.90, alphaMul) : SIMD4<Float>(0.24, 0.24, 0.24, alphaMul)
+                } else {
+                    flatFill = pal.isLight ? SIMD4<Float>(0.941, 0.941, 0.941, alphaMul) : SIMD4<Float>(0.196, 0.196, 0.196, alphaMul)
+                }
+                if let tint = customFill, tint.w > 0.001 {
+                    let a = max(0, min(1, tint.w))
+                    flatFill = SIMD4<Float>(
+                        flatFill.x * (1 - a) + tint.x * a,
+                        flatFill.y * (1 - a) + tint.y * a,
+                        flatFill.z * (1 - a) + tint.z * a,
+                        max(flatFill.w, a * alphaMul)
+                    )
+                }
+                let flatBorder = focusBorder ?? (ctx.increaseContrast
+                    ? pal.borderStrong
+                    : (pal.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24)))
+                ctx.addRect(
+                    glassRect,
+                    radiusPt: glassR,
+                    fill: flatFill,
+                    border: flatBorder,
+                    borderWidthPt: focusBorder != nil ? 2.0 : (ctx.increaseContrast ? 1.0 : 0.5),
+                    clipPt: clipPt,
+                    layer: targetLayer
+                )
+                let flatInkAlpha: Float = isKey ? alphaMul : (0.38 * alphaMul)
+                labelInk = ctx.ink(.primary, on: .palette).withOpacity(flatInkAlpha)
+            } else {
+                // Exact live macOS 27.0.1 `.buttonStyle(.glass)`:
+                // - Rest & Hover: pure Liquid Glass (zero artificial hover bloom on macOS 27).
+                // - Press: `interactiveBloom = 1.0 + pPress` (`±0.080` vibrant press wash + Sat 1.20 shimmer + `0.75*H` pointer glow).
+                // - Release: `interactiveRipple` expands the radial glow `1x -> 4x` while fading smoothly to `0 Hz` idle.
+                let bloom: Float = (pPress > 0.002) ? (1.0 + pPress) : 0.0
+                ctx.addSoftShadow(
+                    glassRect,
+                    radiusPt: glassR,
+                    sigmaPt: 4.5,
+                    offsetYPt: 6.5,
+                    color: SIMD4<Float>(0, 0, 0, pal.isLight ? 0.022 : 0.060),
+                    opacity: alphaMul,
+                    occluderOpaque: true,
+                    clipPt: clipPt,
+                    layer: targetLayer
+                )
+                ctx.addLiquidGlass(
+                    glassRect,
+                    radiusPt: glassR,
+                    tint: customFill,
+                    border: focusBorder ?? (ctx.increaseContrast ? pal.borderStrong : nil),
+                    borderWidthPt: focusBorder != nil ? 2.0 : (ctx.increaseContrast ? 1.0 : 0.0),
+                    strength: ctx.themeGlassStrength(1.0),
+                    opacity: alphaMul,
+                    interactiveBloom: bloom,
+                    interactivePointerPt: pointerPt ?? ctx.pointerPositionPt,
+                    interactiveRipple: effRipple,
+                    clipPt: clipPt,
+                    layer: targetLayer
+                )
+                labelInk = ctx.glassInk(.primary).withOpacity(alphaMul)
+            }
         }
 
         let fontSize: CGFloat = fontSizePt

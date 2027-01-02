@@ -170,18 +170,29 @@ public final class CommandPalette {
             )
             let popRect = placement.rectPt
             overlays.updateContentRect(id: "popover", rectPt: popRect)
-            ctx.addSoftShadow(popRect, radiusPt: 14, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28 * p), occluderOpaque: true, layer: .overlay)
-            ctx.addLiquidGlass(popRect, radiusPt: 14, opacity: p, layer: .overlay)
-            if let popoverContent {
-                popoverContent(ctx, popRect)
-            } else {
-                let label = ctx.glassInk(.primary)
-                let subLabel = ctx.glassInk(.secondary)
-                if !popoverTitle.isEmpty {
-                    ctx.drawText(popoverTitle, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 14), role: .semibold, sizePt: 13, ink: label, layer: .overlay)
+            let popScale: Float = ctx.reduceMotion ? 1.0 : (0.96 + 0.04 * p)
+            ctx.withRigidBody(pivotPt: CGPoint(x: popRect.midX, y: popRect.midY), scale: popScale) {
+                if !ctx.reduceTransparency {
+                    ctx.addSoftShadow(popRect, radiusPt: 14, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28 * p), occluderOpaque: true, layer: .overlay)
                 }
-                if !popoverBody.isEmpty {
-                    ctx.drawText(popoverBody, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 40), role: .regular, sizePt: 11.5, ink: subLabel, maxWidthPt: popRect.width - 28, layer: .overlay)
+                ctx.addLiquidGlass(popRect, radiusPt: 14, opacity: p, layer: .overlay)
+                ctx.withOpacity(p) {
+                    if let popoverContent {
+                        if pop.isDismissing {
+                            ctx.withHitsDisabled { popoverContent(ctx, popRect) }
+                        } else {
+                            popoverContent(ctx, popRect)
+                        }
+                    } else {
+                        let label = ctx.glassInk(.primary)
+                        let subLabel = ctx.glassInk(.secondary)
+                        if !popoverTitle.isEmpty {
+                            ctx.drawText(popoverTitle, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 14), role: .semibold, sizePt: 13, ink: label, layer: .overlay)
+                        }
+                        if !popoverBody.isEmpty {
+                            ctx.drawText(popoverBody, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 40), role: .regular, sizePt: 11.5, ink: subLabel, maxWidthPt: popRect.width - 28, layer: .overlay)
+                        }
+                    }
                 }
             }
         }

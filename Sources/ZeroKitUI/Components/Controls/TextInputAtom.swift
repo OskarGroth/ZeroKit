@@ -28,20 +28,52 @@ public enum TextInputAtom {
         caretVisible: Bool = true,
         isSecure: Bool = false,
         redactInInspector: Bool = false,
+        useGlass: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         zOrder: Int = 25
     ) -> TextEditorLayout {
         let pal = ctx.palette
-        let targetLayer = layer ?? ctx.activeLayer
+        let targetLayer = layer ?? (useGlass && ctx.activeLayer.rawValue < RenderLayer.glassChrome.rawValue ? .glassChrome : ctx.activeLayer)
         let effectiveMultiline = multiline && !isSecure
         let isInvalid = (errorText?.isEmpty == false)
-        let radius = ctx.themeRadius(effectiveMultiline ? 10 : 8)
+        let radius = useGlass
+            ? (effectiveMultiline ? ctx.themeRadius(14) : Float(rectPt.height * 0.5))
+            : ctx.themeRadius(effectiveMultiline ? 10 : 8)
         let border = isInvalid ? pal.danger : (isFocused ? pal.accent : (isHovered ? pal.borderStrong : pal.border))
         let borderW: Float = (isFocused || isInvalid) ? 1.5 : 0.75
         let alphaMul: Float = isDisabled ? 0.5 : 1.0
 
-        ctx.addRect(rectPt, radiusPt: radius, fill: pal.surfaceSubtle, border: border, borderWidthPt: borderW, opacity: alphaMul, clipPt: clipPt, layer: targetLayer)
+        if useGlass {
+            let isFlat = !ctx.isWindowKey || ctx.reduceTransparency
+            if !isFlat {
+                ctx.addSoftShadow(
+                    rectPt,
+                    radiusPt: radius,
+                    sigmaPt: 4.5,
+                    offsetYPt: 6.5,
+                    color: SIMD4<Float>(0, 0, 0, pal.isLight ? 0.022 : 0.060),
+                    opacity: alphaMul,
+                    occluderOpaque: true,
+                    clipPt: clipPt,
+                    layer: targetLayer
+                )
+            }
+            let glassBorder: SIMD4<Float>? = (isFocused || isInvalid) ? border : (ctx.increaseContrast ? pal.borderStrong : nil)
+            let glassBorderW: Float = (isFocused || isInvalid) ? 2.0 : (ctx.increaseContrast ? 1.0 : 0.0)
+            ctx.addLiquidGlass(
+                rectPt,
+                radiusPt: radius,
+                border: glassBorder,
+                borderWidthPt: glassBorderW,
+                strength: ctx.themeGlassStrength(1.0),
+                opacity: alphaMul,
+                clipPt: clipPt,
+                layer: targetLayer
+            )
+        } else {
+            ctx.addRect(rectPt, radiusPt: radius, fill: pal.surfaceSubtle, border: border, borderWidthPt: borderW, opacity: alphaMul, clipPt: clipPt, layer: targetLayer)
+        }
 
         let padX: CGFloat = 10
         let padY: CGFloat = effectiveMultiline ? 8 : 4
@@ -72,8 +104,10 @@ public enum TextInputAtom {
             ? (innerRect.minY - scrollY)
             : CGFloat(ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: fontRole, sizePt: fontSizePt, applyTextScale: true))
 
+        let placeholderInk = useGlass ? ctx.glassInk(.secondary) : .solid(pal.textMuted)
+        let bodyInk = useGlass ? ctx.glassInk(.primary) : .solid(pal.textPrimary)
         if displayText.isEmpty && !placeholder.isEmpty {
-            ctx.drawText(placeholder, xPt: Float(innerRect.minX), yPt: Float(originY), role: fontRole, sizePt: fontSizePt, color: pal.textMuted, maxWidthPt: innerRect.width, clipPt: textClip, layer: targetLayer, applyTextScale: true)
+            ctx.drawText(placeholder, xPt: Float(innerRect.minX), yPt: Float(originY), role: fontRole, sizePt: fontSizePt, ink: placeholderInk, maxWidthPt: innerRect.width, clipPt: textClip, layer: targetLayer, applyTextScale: true)
         } else {
             // Selection highlight(s)
             if isFocused && !editor.selectionUTF16.isEmpty {
@@ -95,7 +129,7 @@ public enum TextInputAtom {
                 let y = originY + CGFloat(line.yPt)
                 if y + CGFloat(line.heightPt) < innerRect.minY - 8 || y > innerRect.maxY + 8 { continue }
                 if !line.text.isEmpty {
-                    ctx.drawText(line.text, xPt: Float(originX), yPt: Float(y), role: fontRole, sizePt: fontSizePt, color: pal.textPrimary, clipPt: textClip, layer: targetLayer, applyTextScale: true)
+                    ctx.drawText(line.text, xPt: Float(originX), yPt: Float(y), role: fontRole, sizePt: fontSizePt, ink: bodyInk, clipPt: textClip, layer: targetLayer, applyTextScale: true)
                 }
             }
 

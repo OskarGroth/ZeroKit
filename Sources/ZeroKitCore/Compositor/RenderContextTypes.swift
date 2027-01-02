@@ -92,10 +92,11 @@ public struct AuroraBackgroundState: Sendable {
 
 @_spi(ZeroKitGPU) public struct BlitUniformsGPU {
     public var uvScale: SIMD2<Float>
-    public var pad: SIMD2<Float> = .zero
+    public var uvOrigin: SIMD2<Float> = .zero
 
-    public init(uvScale: SIMD2<Float>) {
+    public init(uvScale: SIMD2<Float>, uvOrigin: SIMD2<Float> = .zero) {
         self.uvScale = uvScale
+        self.uvOrigin = uvOrigin
     }
 }
 
@@ -106,6 +107,9 @@ public struct AuroraBackgroundState: Sendable {
     public var stage3D0: SIMD4<Float> = .zero // (centerPx.x, centerPx.y, perspDistPx, scaleFactor)
     public var stage3D1: SIMD4<Float> = .zero // (pitchRad, yawRad, foldRad, amount)
     public var stage3D2: SIMD4<Float> = .zero // (extrudeLiftPx, sliceMode, auxX, auxY)
+    public var targetRectPx: SIMD4<Float> = .zero        // ROI prepass target (originX, originY, width, height); z <= 0 = full viewport
+    public var lensBackdropRectPx: SIMD4<Float> = .zero  // Pass 2 ROI texture (originX, originY, texW, texH)
+    public var lensBackdropValidPx: SIMD4<Float> = .zero // Pass 2 ROI valid span (validW, validH, 0, 0)
 
     public init(
         resolution: SIMD2<Float>,
@@ -113,7 +117,10 @@ public struct AuroraBackgroundState: Sendable {
         aux: SIMD4<Float> = .zero,
         stage3D0: SIMD4<Float> = .zero,
         stage3D1: SIMD4<Float> = .zero,
-        stage3D2: SIMD4<Float> = .zero
+        stage3D2: SIMD4<Float> = .zero,
+        targetRectPx: SIMD4<Float> = .zero,
+        lensBackdropRectPx: SIMD4<Float> = .zero,
+        lensBackdropValidPx: SIMD4<Float> = .zero
     ) {
         self.resolution = resolution
         self.uvScale = uvScale
@@ -121,6 +128,9 @@ public struct AuroraBackgroundState: Sendable {
         self.stage3D0 = stage3D0
         self.stage3D1 = stage3D1
         self.stage3D2 = stage3D2
+        self.targetRectPx = targetRectPx
+        self.lensBackdropRectPx = lensBackdropRectPx
+        self.lensBackdropValidPx = lensBackdropValidPx
     }
 }
 
@@ -332,6 +342,45 @@ public struct AuroraBackgroundState: Sendable {
     }
 }
 
+/// Viewport edge along which a `ScrollEdgePocketConfig` soft blur veil is anchored.
+public enum ScrollEdgePocketEdge: UInt8, Sendable, Equatable, Hashable {
+    case top = 0
+    case bottom = 1
+    case leading = 2
+    case trailing = 3
+}
+
+/// Visual calibration profile for Mode 7 lifted clear refractive Liquid Glass lenses (`LiftLayer`).
+public enum LiftLensStyle: Float, Sendable, Equatable, Hashable {
+    /// Compact interactive switch knob (`NSSwitch` 50×31pt: crystal-clear `Black=0`, `H/19` `-15°` prism, `ringOp=0.10`).
+    case controlKnob = 0.0
+    /// Overflowing tab bar / segmented selection lens (macOS 27 `LiftLayer` / iOS 26 `_UILiquidLensView`: `1.078×` magnification + `H/19` `-15°` prism).
+    case selectionPill = 1.0
+    /// Compact interactive slider knob (`NSSlider` 25×20pt: `-0.30H` refraction, `Black=0.10`, zero chromatic aberration, `ringOp=0.40 Dark / 0.15 Light`).
+    case sliderKnob = 2.0
+}
+
+/// Records an active post-Pass-0 lifted refractive glass lens that requires a fresh ROI backdrop capture
+/// (Pass 1.75) so it genuinely refracts its parent glass capsule, track, and labels without reading `dstTex`.
+@_spi(ZeroKitGPU) public struct LiftLensRecord: Sendable, Equatable {
+    public let hostLayer: Int
+    public let lensUIIndices: [Int]
+    public let excludeFromSnapshotUIIndices: [Int]
+    public let roiRectPx: SIMD4<Float> // (originX, originY, width, height) in physical pixels
+
+    public init(
+        hostLayer: Int,
+        lensUIIndices: [Int],
+        excludeFromSnapshotUIIndices: [Int] = [],
+        roiRectPx: SIMD4<Float>
+    ) {
+        self.hostLayer = hostLayer
+        self.lensUIIndices = lensUIIndices
+        self.excludeFromSnapshotUIIndices = excludeFromSnapshotUIIndices
+        self.roiRectPx = roiRectPx
+    }
+}
+
 @_spi(ZeroKitGPU) public struct ScrollEdgePocketUniformsGPU {
     public var resolution: SIMD2<Float>
     public var uvScale: SIMD2<Float>
@@ -343,6 +392,7 @@ public struct AuroraBackgroundState: Sendable {
     public var isLightMode: Float
     public var edgeFeatherPx: Float = 0
     public var tintColor: SIMD4<Float>
+    public var edgeParams: SIMD4<Float> = .zero // x: edgeMode (0=top,1=bottom,2=leading,3=trailing), y: boundsY.min, z: boundsY.max, w: unused
 
     public init(
         resolution: SIMD2<Float>,
@@ -354,7 +404,9 @@ public struct AuroraBackgroundState: Sendable {
         intensity: Float,
         isLightMode: Float,
         edgeFeatherPx: Float = 0,
-        tintColor: SIMD4<Float>
+        tintColor: SIMD4<Float>,
+        edgeMode: Float = 0,
+        boundsY: SIMD2<Float> = .zero
     ) {
         self.resolution = resolution
         self.uvScale = uvScale
@@ -366,6 +418,7 @@ public struct AuroraBackgroundState: Sendable {
         self.isLightMode = isLightMode
         self.edgeFeatherPx = edgeFeatherPx
         self.tintColor = tintColor
+        self.edgeParams = SIMD4<Float>(edgeMode, boundsY.x, boundsY.y, 0)
     }
 }
 
@@ -380,8 +433,10 @@ public enum ScrollEdgePocketPlacement: Sendable, Equatable {
     case afterGlassChrome
 }
 
-/// Configuration for macOS 26/27 `NSScrollPocket`-style soft top scroll-edge blur rendered in Metal.
+/// Configuration for macOS 26/27 `NSScrollPocket`-style soft scroll-edge blur rendered in Metal
+/// along any viewport edge (`.top`, `.bottom`, `.leading`, `.trailing`).
 public struct ScrollEdgePocketConfig: Sendable {
+    public let edge: ScrollEdgePocketEdge
     public let barHeightPt: Float
     public let pocketExtentPt: Float
     public let leadingInsetPt: Float
@@ -394,6 +449,7 @@ public struct ScrollEdgePocketConfig: Sendable {
     public let placement: ScrollEdgePocketPlacement
 
     public init(
+        edge: ScrollEdgePocketEdge = .top,
         barHeightPt: Float = 62,
         pocketExtentPt: Float = 116,
         leadingInsetPt: Float = 0,
@@ -405,6 +461,7 @@ public struct ScrollEdgePocketConfig: Sendable {
         isLightModeOverride: Bool? = nil,
         placement: ScrollEdgePocketPlacement = .beforeGlassChrome
     ) {
+        self.edge = edge
         self.barHeightPt = barHeightPt
         self.pocketExtentPt = pocketExtentPt
         self.leadingInsetPt = leadingInsetPt
@@ -1419,6 +1476,8 @@ public struct RenderScene {
     public let glassBandsPx: [SIMD4<Float>]
     public let cutouts: [BehindWindowCutout]
     public let scrollEdgePocket: ScrollEdgePocketConfig?
+    public let scrollEdgePockets: [ScrollEdgePocketConfig]
+    @_spi(ZeroKitGPU) public let liftLenses: [LiftLensRecord]
     @_spi(ZeroKitGPU) public let stage3D: StagePerspective3D
     @_spi(ZeroKitGPU) public let liquidField: LiquidFieldUniformsGPU
     @_spi(ZeroKitGPU) public let liquidFields: [LiquidFieldUniformsGPU]
@@ -1448,18 +1507,44 @@ public struct RenderScene {
     /// including under `withHitsDisabled`, so inspector click refusal guards never miss hidden/dismissing fields.
     public var inspectorRedactedRegionIDs: Set<String> = []
 
-    public var hasActiveScrollEdgePocket: Bool {
-        guard let pocket = scrollEdgePocket, pocket.intensity > 0.002 else { return false }
-        let s = max(1.0, scale)
-        let pxW = max(1, Int((Float(viewportPt.width) * s).rounded()))
-        let pxH = max(1, Int((Float(viewportPt.height) * s).rounded()))
-        let minXPx = max(0, min(pxW, Int(floorf(pocket.leadingInsetPt * s))))
-        let maxXPx = max(minXPx, min(pxW, Int(ceilf((Float(viewportPt.width) - pocket.trailingInsetPt) * s))))
-        let bandHPx = max(0, min(pxH, Int(ceilf(pocket.pocketExtentPt * s))))
-        return maxXPx > minXPx && bandHPx > 0
+    public var effectiveScrollEdgePockets: [ScrollEdgePocketConfig] {
+        if !scrollEdgePockets.isEmpty { return scrollEdgePockets }
+        if let p = scrollEdgePocket { return [p] }
+        return []
     }
+
+    public var hasActiveScrollEdgePocket: Bool {
+        let s = scale.isFinite ? max(1.0, scale) : 1.0
+        let rawW = Float(viewportPt.width) * s
+        let rawH = Float(viewportPt.height) * s
+        guard rawW.isFinite, rawH.isFinite, rawW > 0, rawH > 0 else { return false }
+        let pxW = max(1, Int(min(Float(Int.max / 2), rawW.rounded())))
+        let pxH = max(1, Int(min(Float(Int.max / 2), rawH.rounded())))
+        @inline(__always)
+        func clampPx(_ v: Float, lo: Int, hi: Int, useCeil: Bool) -> Int {
+            guard v.isFinite else { return lo }
+            let r = useCeil ? ceilf(v) : floorf(v)
+            return Int(max(Float(lo), min(Float(hi), r)))
+        }
+        for pocket in effectiveScrollEdgePockets where pocket.intensity.isFinite && pocket.intensity > 0.002 {
+            switch pocket.edge {
+            case .top, .bottom:
+                let minXPx = clampPx(pocket.leadingInsetPt * s, lo: 0, hi: pxW, useCeil: false)
+                let maxXPx = clampPx((Float(viewportPt.width) - pocket.trailingInsetPt) * s, lo: minXPx, hi: pxW, useCeil: true)
+                let bandHPx = clampPx(pocket.pocketExtentPt * s, lo: 0, hi: pxH, useCeil: true)
+                if maxXPx > minXPx && bandHPx > 0 { return true }
+            case .leading, .trailing:
+                let minYPx = clampPx(pocket.leadingInsetPt * s, lo: 0, hi: pxH, useCeil: false)
+                let maxYPx = clampPx((Float(viewportPt.height) - pocket.trailingInsetPt) * s, lo: minYPx, hi: pxH, useCeil: true)
+                let bandWPx = clampPx(pocket.pocketExtentPt * s, lo: 0, hi: pxW, useCeil: true)
+                if maxYPx > minYPx && bandWPx > 0 { return true }
+            }
+        }
+        return false
+    }
+    public var hasSelfRefractingLiftLens: Bool { !liftLenses.isEmpty }
     public var needsBlurPyramid: Bool { !glassBandsPx.isEmpty || hasActiveScrollEdgePocket }
-    public var needsOffscreenSceneTexture: Bool { needsBlurPyramid || requiresOffscreenSceneTexture }
+    public var needsOffscreenSceneTexture: Bool { needsBlurPyramid || requiresOffscreenSceneTexture || hasSelfRefractingLiftLens }
     /// `true` while per-layer GPU geometry arrays are intact (becomes `false` after `releaseGeometryStorage()`).
     public var hasRetainedGeometry: Bool {
         let n = RenderLayer.allCases.count

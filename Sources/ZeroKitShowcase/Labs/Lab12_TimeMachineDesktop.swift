@@ -682,8 +682,8 @@ public final class Lab12TimeMachineDesktop {
         let knobH: CGFloat = 15.0 * CGFloat(snowW) + ((isDraggingEraScrubber && isModernGlassKnob) ? 19.0 : 16.0) * CGFloat(1.0 - snowW)
         let knobX = trackR.minX + frac * trackW
         let knobR = CGRect(x: knobX - knobW * 0.5, y: trackR.midY - knobH * 0.5, width: knobW, height: knobH)
-        if isDraggingEraScrubber && isModernGlassKnob {
-            ctx.addClearGlassLens(knobR, radiusPt: Float(knobH * 0.5), strength: 1.0, layer: .glassChrome)
+        if isDraggingEraScrubber && isModernGlassKnob && !ctx.suppressesGlassLiftLens && !ctx.reduceTransparency {
+            ctx.addLiftLens(knobR, radiusPt: Float(knobH * 0.5), style: .controlKnob, lift: 1.0, layer: .glassChrome)
         } else if isSnowScope {
             ctx.drawSnowLeopardTickThumb(centerX: knobX, trackMidY: trackR.midY, isDragging: isDraggingEraScrubber, layer: .glassChrome)
         } else {

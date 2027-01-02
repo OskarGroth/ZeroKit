@@ -318,7 +318,7 @@ public final class MacOSControlsLab {
                 let flatBord = effContrast ? ctx.palette.borderStrong : (ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
                 ctx.addRect(headerRect, radiusPt: 18, fill: flatFill, border: flatBord, borderWidthPt: effContrast ? 1.0 : 0.5, layer: .glassChrome)
             } else {
-                ctx.addSoftShadow(headerRect, radiusPt: 18, sigmaPt: 8, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.032 : 0.08), layer: .glassChrome)
+                ctx.addSoftShadow(headerRect, radiusPt: 18, sigmaPt: 8, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.032 : 0.08), occluderOpaque: true, layer: .glassChrome)
                 ctx.addLiquidGlass(headerRect, radiusPt: 18, border: effContrast ? ctx.palette.borderStrong : .zero, borderWidthPt: effContrast ? 1.0 : 0.0, layer: .glassChrome)
             }
         }
@@ -679,7 +679,7 @@ public final class MacOSControlsLab {
                     bypassStyleTransform: true
                 )
             } else if useYosMenu {
-                ctx.addSoftShadow(popUpMenuRect, radiusPt: 5, sigmaPt: 14, offsetYPt: 6, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.26 : 0.48), layer: .overlay)
+                ctx.addSoftShadow(popUpMenuRect, radiusPt: 5, sigmaPt: 14, offsetYPt: 6, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.26 : 0.48), occluderOpaque: true, layer: .overlay)
                 ctx.addLiquidGlass(
                     popUpMenuRect,
                     radiusPt: 5,
@@ -689,7 +689,7 @@ public final class MacOSControlsLab {
                     layer: .overlay
                 )
             } else {
-                ctx.addSoftShadow(popUpMenuRect, radiusPt: 14, sigmaPt: 20, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.16 : 0.44), layer: .overlay)
+                ctx.addSoftShadow(popUpMenuRect, radiusPt: 14, sigmaPt: 20, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.16 : 0.44), occluderOpaque: true, layer: .overlay)
                 // Pure Apple Regular Liquid Glass (`tint: nil`, `border: nil` unless High Contrast) — 1:1 with macOS 27 NSMenu!
                 ctx.addLiquidGlass(
                     popUpMenuRect,

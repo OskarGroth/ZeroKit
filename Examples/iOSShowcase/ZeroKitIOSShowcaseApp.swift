@@ -267,6 +267,19 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     private var eraTrackRect: CGRect = .zero
     private var dragEraTrackRect: CGRect = .zero
     private var eraTouchID: ObjectIdentifier? = nil
+    private var tabTouchID: ObjectIdentifier? = nil
+    private var tabScrubStartPt: CGPoint = .zero
+    private var isDraggingTabScrub: Bool = false
+    private var tabScrubCenterX: CGFloat? = nil
+    private var tabScrubOverscrollPt: CGFloat = 0
+    private var tabScrubLastX: CGFloat = 0
+    private var tabScrubLastTime: Double = 0
+    private var tabScrubVelocity: Float = 0
+    private var tabScrubPressedTab: Tab? = nil
+    private var tabScrubBeforeTab: Tab? = nil
+    private var tabLiftSpring = Spring1D.apple(response: 0.18, dampingFraction: 0.84, initial: 0, epsilon: 0.003)
+    private var tabStretchSpring = Spring1D.apple(response: 0.24, dampingFraction: 0.68, initial: 0, epsilon: 0.002)
+    private var lastTabSegRects: [CGRect] = []
     private var primaryTouchID: ObjectIdentifier? = nil
     private var lastHapticEraIdx: Int = 5
     private var lastContentTop: CGFloat = 68
@@ -1222,6 +1235,23 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         var active = false
         if eraTour.step(dt: dt, eraProgress: &eraProgress) { active = true }
         if tabIndicatorSpring.step(dt: dt) { active = true }
+        if canvasView?.reduceMotion == true {
+            tabLiftSpring.snap(to: tabLiftSpring.target)
+            tabStretchSpring.snap(to: 0)
+            tabScrubVelocity = 0
+        } else {
+            let safeDt = max(0, min(0.05, dt.isFinite ? dt : 0))
+            if isDraggingTabScrub && abs(tabScrubVelocity) > 0.5 {
+                let elapsed = CACurrentMediaTime() - tabScrubLastTime
+                if elapsed > 0.032 {
+                    tabScrubVelocity *= exp(-safeDt * 18.0)
+                    if abs(tabScrubVelocity) < 0.5 { tabScrubVelocity = 0 }
+                    tabStretchSpring.animate(to: min(1.0, abs(tabScrubVelocity) / 900.0) * 0.14)
+                }
+            }
+            if tabLiftSpring.step(dt: dt) { active = true }
+            if tabStretchSpring.step(dt: dt) { active = true }
+        }
 
         switch activeTab {
         case .lists:
@@ -1744,6 +1774,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let contentBottom: CGFloat = eraBarRect.minY - (isEdgeIOS ? 3 : (isCompactH ? 4 : 8))
         let contentRect = CGRect(x: 0, y: contentTop, width: viewportPt.width, height: max(20, contentBottom - contentTop))
 
+        // iOS 26/27 bottom scroll-edge soft blur veil behind the floating Liquid Glass tab + era bars
+        if isFloatingModern && !ctx.reduceTransparency {
+            let bottomBarSpan = max(48, viewportPt.height - eraBarRect.minY)
+            ctx.configureBottomScrollEdgeEffect(
+                remainingScrollPt: 28,
+                barHeightPt: bottomBarSpan
+            )
+        }
+
         switch activeTab {
         case .lists:
             switch listsSubmode {
@@ -1848,7 +1887,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         } else {
             let topBarRect = CGRect(x: floatLeft, y: headerY, width: floatW, height: topBarH)
             let barRad = Float(topBarH * 0.5)
-            ctx.addSoftShadow(topBarRect, radiusPt: barRad, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.10 : 0.34), layer: .glassChrome)
+            ctx.addSoftShadow(topBarRect, radiusPt: barRad, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.10 : 0.34), occluderOpaque: true, layer: .glassChrome)
             ctx.addLiquidGlass(topBarRect, radiusPt: barRad, layer: .glassChrome)
 
             let markRect = CGRect(x: topBarRect.minX + 9, y: topBarRect.midY - 9.5, width: 19, height: 19)
@@ -1979,12 +2018,12 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             ctx.addSoftShadow(eKnobR, radiusPt: Float(kD * 0.5), sigmaPt: 3.0, offsetYPt: 1.5, color: SIMD4(0, 0, 0, isLightMode ? 0.18 : 0.42), layer: .glassChrome)
             ctx.addRect(eKnobR, radiusPt: Float(kD * 0.5), fill: SIMD4(1, 1, 1, 1), border: SIMD4(0, 0, 0, isLightMode ? 0.14 : 0.35), borderWidthPt: 0.5, layer: .glassChrome, bypassStyleTransform: true)
         } else {
-            // 1984 System 1, 2001 OS X Aqua, and 2026 Liquid Glass Era Bar (luminance-stabilized interior in 2026 so ticks stay >= 8:1 over bright photography!)
-            ctx.addSoftShadow(eraBarRect, radiusPt: 22, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.12 : 0.36), layer: .glassChrome)
+            // 1984 System 1, 2001 OS X Aqua, and 2026 Liquid Glass Era Bar
+            ctx.addSoftShadow(eraBarRect, radiusPt: 22, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.10 : 0.32), occluderOpaque: true, layer: .glassChrome)
             ctx.addLiquidGlass(eraBarRect, radiusPt: 22, layer: .glassChrome)
-            if isFloatingModern {
-                let scrimCol = isLightMode ? SIMD4<Float>(0.96, 0.965, 0.98, 0.86) : SIMD4<Float>(0.055, 0.060, 0.080, 0.86)
-                ctx.addRect(eraBarRect.insetBy(dx: 1.5, dy: 1.5), radiusPt: 20.5, fill: scrimCol, continuous: true, layer: .glassChrome, bypassStyleTransform: true)
+            if isFloatingModern && ctx.reduceTransparency {
+                let scrimCol = isLightMode ? SIMD4<Float>(0.96, 0.965, 0.98, 0.94) : SIMD4<Float>(0.08, 0.085, 0.10, 0.94)
+                ctx.addRect(eraBarRect.insetBy(dx: 1.0, dy: 1.0), radiusPt: 21.0, fill: scrimCol, continuous: true, layer: .glassChrome, bypassStyleTransform: true)
             }
 
             ctx.eraButton(
@@ -2027,11 +2066,11 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 ctx.registerHit(HitRegion(id: "ios_era_\(era.rawValue)", rectPt: CGRect(x: tx - 18, y: hitY, width: 36, height: hitH), clipRectPt: eraBarRect, zOrder: 131, role: .button, label: era.fullLabel, isSelected: isNear))
             }
 
-            let eKnobW: CGFloat = (eraTouchID != nil) ? 22 : 15
-            let eKnobH: CGFloat = (eraTouchID != nil) ? 18 : 15
+            let eKnobW: CGFloat = (eraTouchID != nil) ? 26 : 15
+            let eKnobH: CGFloat = (eraTouchID != nil) ? 21 : 15
             let eKnobR = CGRect(x: eKnobX - eKnobW * 0.5, y: trackR.midY - eKnobH * 0.5, width: eKnobW, height: eKnobH)
-            if eraTouchID != nil && effEra > 4.5 {
-                ctx.addClearGlassLens(eKnobR, radiusPt: Float(eKnobH * 0.5), strength: 1.0, layer: .glassChrome)
+            if eraTouchID != nil && effEra > 4.5 && !ctx.suppressesGlassLiftLens && !ctx.reduceTransparency {
+                ctx.addLiftLens(eKnobR, radiusPt: Float(eKnobH * 0.5), style: .controlKnob, lift: 1.0, layer: .glassChrome)
             } else {
                 ctx.addSoftShadow(eKnobR, radiusPt: Float(eKnobH * 0.5), sigmaPt: 3, offsetYPt: 1, color: SIMD4(0, 0, 0, 0.28), layer: .glassChrome)
                 ctx.addRect(eKnobR, radiusPt: Float(eKnobH * 0.5), fill: SIMD4(1, 1, 1, 0.98), border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .glassChrome)
@@ -2092,17 +2131,43 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             }
         } else {
             // 1984 System 1, 2001 OS X Aqua (concentric 11pt outer / 6pt inner rounded-rect), and 2026 Liquid Glass floating capsule Tab Bar!
-            let tabBarOuterR: Float = is2001 ? 11.0 : 29.0
-            ctx.addSoftShadow(tabBarRect, radiusPt: tabBarOuterR, sigmaPt: 20, offsetYPt: 10, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.14 : 0.44), layer: .glassChrome)
+            let tabLiftTarget: Float = (isFloatingModern && !ctx.reduceTransparency && !ctx.suppressesGlassLiftLens && (
+                tabTouchID != nil || (pressedID?.hasPrefix("ios_tab_") == true)
+            )) ? 1.0 : 0.0
+            if ctx.reduceMotion {
+                tabLiftSpring.snap(to: tabLiftTarget)
+                tabStretchSpring.snap(to: 0)
+            } else {
+                tabLiftSpring.animate(to: tabLiftTarget)
+                let speed = isDraggingTabScrub ? min(1.0, abs(tabScrubVelocity) / 900.0) : 0.0
+                tabStretchSpring.animate(to: speed * 0.14)
+            }
+            let tabLift = (isFloatingModern && !ctx.reduceTransparency && !ctx.suppressesGlassLiftLens)
+                ? max(0, min(1, tabLiftSpring.position))
+                : 0
+            let tabStretchMag = (!ctx.reduceMotion && tabLift > 0.01) ? max(-0.08, min(0.18, tabStretchSpring.position)) : 0
+            let tabStretch = SIMD2<Float>(1.0 + tabStretchMag, max(0.86, 1.0 - tabStretchMag * 0.42))
+
+            let tabBarOuterR: Float = is2001 ? 11.0 : Float(tabBarRect.height * 0.5)
+            ctx.addSoftShadow(tabBarRect, radiusPt: tabBarOuterR, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.10 : 0.36), occluderOpaque: true, layer: .glassChrome)
             ctx.addLiquidGlass(tabBarRect, radiusPt: tabBarOuterR, layer: .glassChrome)
-            if isFloatingModern {
-                let tabScrim = isLightMode ? SIMD4<Float>(0.96, 0.965, 0.98, 0.86) : SIMD4<Float>(0.055, 0.060, 0.080, 0.86)
-                ctx.addRect(tabBarRect.insetBy(dx: 1.5, dy: 1.5), radiusPt: 27.5, fill: tabScrim, continuous: true, layer: .glassChrome, bypassStyleTransform: true)
+            if isFloatingModern && ctx.reduceTransparency {
+                let tabScrim = isLightMode ? SIMD4<Float>(0.96, 0.965, 0.98, 0.94) : SIMD4<Float>(0.08, 0.085, 0.10, 0.94)
+                ctx.addRect(tabBarRect.insetBy(dx: 1.0, dy: 1.0), radiusPt: max(4, tabBarOuterR - 1), fill: tabScrim, continuous: true, layer: .glassChrome, bypassStyleTransform: true)
             }
 
             let innerPad: CGFloat = 5
             let segW = (tabBarRect.width - innerPad * 2) / tabCount
-            let rawPillX = tabBarRect.minX + innerPad + CGFloat(tabIndicatorSpring.position) * segW
+            if isFloatingModern && tabTouchID != nil && !isDraggingTabScrub,
+               let pressedTab = tabScrubPressedTab {
+                tabIndicatorSpring.animate(to: Float(pressedTab.rawValue))
+            }
+            let rawPillX: CGFloat
+            if isFloatingModern, let cx = tabScrubCenterX, isDraggingTabScrub {
+                rawPillX = cx - segW * 0.5
+            } else {
+                rawPillX = tabBarRect.minX + innerPad + CGFloat(tabIndicatorSpring.position) * segW
+            }
             let scaleCG = CGFloat(max(1.0, scale))
             let px0 = round(rawPillX * scaleCG) / scaleCG
             let px1 = round((rawPillX + segW) * scaleCG) / scaleCG
@@ -2121,8 +2186,13 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 let sheenClip = CGRect(x: activePill.minX + 1, y: activePill.minY + 1, width: max(1, activePill.width - 2), height: max(1, activePill.height * 0.44))
                 ctx.addRect(activePill.insetBy(dx: 1, dy: 1), radiusPt: max(0, cr - 1), fill: SIMD4(1, 1, 1, 0.22), fillBottom: SIMD4(1, 1, 1, 0.03), continuous: true, clipPt: sheenClip, layer: .glassChrome, bypassStyleTransform: true)
             } else {
-                let pillFill = isLightMode ? SIMD4<Float>(0, 0, 0, 0.06) : SIMD4<Float>(1, 1, 1, 0.11)
-                ctx.addRect(activePill, radiusPt: Float(activePill.height * 0.5), fill: pillFill, continuous: true, layer: .glassChrome, bypassStyleTransform: true)
+                let restPillScale: Float = ctx.reduceTransparency
+                    ? 1.0
+                    : (isLightMode ? (1.0 - tabLift) : (1.0 - tabLift * (isDraggingTabScrub ? 0.91 : 0.78)))
+                if restPillScale > 0.01 {
+                    let pillFill = isLightMode ? SIMD4<Float>(0, 0, 0, 0.08 * restPillScale) : SIMD4<Float>(1, 1, 1, 0.12 * restPillScale)
+                    ctx.addRect(activePill, radiusPt: Float(activePill.height * 0.5), fill: pillFill, continuous: true, layer: .glassChrome, bypassStyleTransform: true)
+                }
             }
 
             if is1984 || is2001 {
@@ -2147,18 +2217,41 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                     }
                     ctx.registerHit(HitRegion(id: "ios_tab_\(tab.rawValue)", rectPt: r, zOrder: 130, role: .tab, label: tab.title, isSelected: isSel))
                 }
+                lastTabSegRects = []
             } else {
-                // 2026 Liquid Glass: luminance-stabilized >= 6.8:1 selected & >= 9.0:1 inactive labels in BOTH Dark & Light!
-                let activeTint = isLightMode ? SIMD4<Float>(0.0, 0.298, 0.722, 1.0) : SIMD4<Float>(0.48, 0.83, 1.0, 1.0)
-                let inactiveCol = isLightMode ? SIMD4<Float>(0.21, 0.22, 0.27, 0.98) : SIMD4<Float>(0.80, 0.82, 0.88, 0.98)
+                // 2026 Liquid Glass: genuine translucent glass with vibrant inactive ink + crisp accent active tint + lifted `_UILiquidLensView`!
+                let activeTint = isLightMode ? SIMD4<Float>(0.0, 0.35, 0.88, 1.0) : SIMD4<Float>(0.36, 0.78, 1.0, 1.0)
+                let inactiveInk = ctx.glassInk(.primary).withOpacity(0.80)
+                var segRects: [CGRect] = []
+                segRects.reserveCapacity(Tab.allCases.count)
                 for tab in Tab.allCases {
                     let r = CGRect(x: tabBarRect.minX + innerPad + CGFloat(tab.rawValue) * segW, y: tabBarRect.minY + innerPad, width: segW, height: tabBarRect.height - innerPad * 2)
+                    segRects.append(r)
                     let isSel = (tab == activeTab)
                     let tw = Float(ctx.atlas.measureWidth(text: tab.title, role: isSel ? .semibold : .medium, sizePt: 10.5))
-                    let col = isSel ? activeTint : inactiveCol
-                    ctx.drawSymbol(tab.symbol, centerXPt: Float(r.midX), centerYPt: Float(r.midY - 8), pointSize: 16, role: isSel ? .semibold : .medium, color: col, layer: .glassChrome)
-                    ctx.drawText(tab.title, xPt: Float(r.midX) - tw * 0.5, yPt: Float(r.midY + 6), role: isSel ? .semibold : .medium, sizePt: 10.5, color: col, layer: .glassChrome)
+                    let tabInk: Ink = isSel ? .solid(activeTint) : inactiveInk
+                    ctx.drawSymbol(tab.symbol, centerXPt: Float(r.midX), centerYPt: Float(r.midY - 8), pointSize: 16, role: isSel ? .semibold : .medium, ink: tabInk, layer: .glassChrome)
+                    ctx.drawText(tab.title, xPt: Float(r.midX) - tw * 0.5, yPt: Float(r.midY + 6), role: isSel ? .semibold : .medium, sizePt: 10.5, ink: tabInk, layer: .glassChrome)
                     ctx.registerHit(HitRegion(id: "ios_tab_\(tab.rawValue)", rectPt: r, zOrder: 130, role: .tab, label: tab.title, isSelected: isSel))
+                }
+                lastTabSegRects = segRects
+
+                if tabLift > 0.004 {
+                    let expandX: CGFloat = (innerPad + 3.84) * CGFloat(tabLift)
+                    let expandY: CGFloat = (innerPad + 2.30) * CGFloat(tabLift)
+                    var lensRect = activePill.insetBy(dx: -expandX, dy: -expandY)
+                    if abs(tabStretch.x - 1.0) > 0.001 || abs(tabStretch.y - 1.0) > 0.001 {
+                        let nw = lensRect.width * CGFloat(tabStretch.x)
+                        let nh = lensRect.height * CGFloat(tabStretch.y)
+                        lensRect = CGRect(x: lensRect.midX - nw * 0.5, y: lensRect.midY - nh * 0.5, width: nw, height: nh)
+                    }
+                    ctx.addLiftLens(
+                        lensRect,
+                        radiusPt: Float(lensRect.height * 0.5),
+                        style: .selectionPill,
+                        lift: tabLift,
+                        layer: .glassChrome
+                    )
                 }
             }
         }
@@ -4317,6 +4410,31 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             updateEraFromTouch(pointPt)
             return true
         }
+        // Floating iOS 26/27 Liquid Glass bottom tab bar drag-to-scrub (claimed upfront so >8pt drag glides the droplet instead of scrolling!)
+        if tabTouchID == nil,
+           Self.chromeEra(for: displayEraProgress) == .liquidGlass2026,
+           !lastTabBarRect.isEmpty,
+           lastTabSegRects.count == Tab.allCases.count,
+           lastTabBarRect.contains(pointPt) {
+            var hitTab: Tab? = nil
+            for (i, r) in lastTabSegRects.enumerated() where r.contains(pointPt) {
+                hitTab = Tab.allCases[i]
+                break
+            }
+            if let hitTab {
+                tabTouchID = id
+                tabScrubStartPt = pointPt
+                isDraggingTabScrub = false
+                tabScrubCenterX = nil
+                tabScrubOverscrollPt = 0
+                tabScrubLastX = pointPt.x
+                tabScrubLastTime = time
+                tabScrubVelocity = 0
+                tabScrubPressedTab = hitTab
+                tabScrubBeforeTab = activeTab
+                return true
+            }
+        }
         guard primaryTouchID == nil else { return false }
         let claimed = handleTouchBegan(pointPt: pointPt, time: time)
         if claimed { primaryTouchID = id }
@@ -4327,6 +4445,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
     /// Direct-manipulation claims already acted on touch-down or act on release, and must not fire twice.
     func claimedTouchAllowsTap(id: ObjectIdentifier, pointPt: CGPoint) -> Bool {
         if id == eraTouchID { return true } // Tapping an era tick snaps exactly onto that era
+        if id == tabTouchID { return false } // Floating tab bar commits tap/scrub cleanly on touch end
         switch touchAxis {
         case .mdScrubber, .frostSlider, .vectorBezier, .canvasInteract, .chartPan, .materialSlider, .stampStage, .kanbanCard, .behaviorsControl:
             return false
@@ -4339,6 +4458,32 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
     /// Hardware keys go to the visible blueprint, so Escape rolls back the drag under the finger.
     /// The claimed touch stays claimed: lifting it afterwards neither commits nor taps.
     func handleKeyDown(_ event: KeyEvent) -> Bool {
+        if event.keyCode == 53, tabTouchID != nil {
+            let beforeTab = tabScrubBeforeTab
+            let releasedCenterX = isDraggingTabScrub ? tabScrubCenterX : nil
+            tabTouchID = nil
+            isDraggingTabScrub = false
+            tabScrubCenterX = nil
+            tabScrubOverscrollPt = 0
+            tabScrubVelocity = 0
+            tabScrubPressedTab = nil
+            tabScrubBeforeTab = nil
+            if let cx = releasedCenterX, !lastTabBarRect.isEmpty {
+                let innerPad: CGFloat = 5
+                let segW = max(1, (lastTabBarRect.width - innerPad * 2) / CGFloat(Tab.allCases.count))
+                let continuousIdx = Float((cx - segW * 0.5 - (lastTabBarRect.minX + innerPad)) / segW)
+                if continuousIdx.isFinite {
+                    tabIndicatorSpring.snap(to: max(0, min(Float(Tab.allCases.count - 1), continuousIdx)))
+                }
+            }
+            if let beforeTab, activeTab != beforeTab {
+                switchTab(beforeTab)
+            } else {
+                tabIndicatorSpring.animate(to: Float(activeTab.rawValue))
+                canvasView?.requestRender(immediateWake: true)
+            }
+            return true
+        }
         let focusedID = canvasView?.focusedElementID
         switch activeTab {
         case .glass:
@@ -4467,6 +4612,45 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             updateEraFromTouch(pointPt)
             return
         }
+        if id == tabTouchID {
+            guard lastTabSegRects.count == Tab.allCases.count, !lastTabSegRects.isEmpty else { return }
+            if !isDraggingTabScrub && abs(pointPt.x - tabScrubStartPt.x) >= 3.0 {
+                isDraggingTabScrub = true
+            }
+            let dt = max(0.004, time - tabScrubLastTime)
+            let instVel = Float((pointPt.x - tabScrubLastX) / CGFloat(dt))
+            let clampedVel = max(-2400, min(2400, instVel.isFinite ? instVel : 0))
+            tabScrubVelocity = tabScrubVelocity * 0.45 + clampedVel * 0.55
+            tabScrubLastX = pointPt.x
+            tabScrubLastTime = time
+            if isDraggingTabScrub {
+                let minCenter = lastTabSegRects.map(\.midX).min() ?? lastTabBarRect.minX
+                let maxCenter = lastTabSegRects.map(\.midX).max() ?? lastTabBarRect.maxX
+                let clampedCenter: CGFloat
+                if pointPt.x < minCenter {
+                    tabScrubOverscrollPt = -10.0 * (1.0 - exp(-(minCenter - pointPt.x) / 28.0))
+                    clampedCenter = minCenter
+                } else if pointPt.x > maxCenter {
+                    tabScrubOverscrollPt = 10.0 * (1.0 - exp(-(pointPt.x - maxCenter) / 28.0))
+                    clampedCenter = maxCenter
+                } else {
+                    tabScrubOverscrollPt = 0
+                    clampedCenter = pointPt.x
+                }
+                tabScrubCenterX = clampedCenter + tabScrubOverscrollPt
+                var bestIdx = 0
+                var bestDist = CGFloat.greatestFiniteMagnitude
+                for (i, r) in lastTabSegRects.enumerated() {
+                    let d = abs(pointPt.x - r.midX)
+                    if d < bestDist { bestDist = d; bestIdx = i }
+                }
+                let nextTab = Tab.allCases[bestIdx]
+                if activeTab != nextTab {
+                    switchTab(nextTab)
+                }
+            }
+            return
+        }
         if id == primaryTouchID {
             handleTouchMoved(pointPt: pointPt, time: time)
         }
@@ -4476,6 +4660,47 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         if id == eraTouchID {
             eraTouchID = nil
             dragEraTrackRect = .zero
+            return
+        }
+        if id == tabTouchID {
+            let wasDragging = isDraggingTabScrub
+            let tapTab = tabScrubPressedTab
+            let beforeTab = tabScrubBeforeTab
+            let releasedCenterX = tabScrubCenterX
+            tabTouchID = nil
+            isDraggingTabScrub = false
+            tabScrubCenterX = nil
+            tabScrubOverscrollPt = 0
+            tabScrubVelocity = 0
+            tabScrubPressedTab = nil
+            tabScrubBeforeTab = nil
+            // Seed indicator spring from the exact scrubbed pill center so releasing never jumps or gets stuck.
+            if wasDragging, let cx = releasedCenterX, !lastTabBarRect.isEmpty {
+                let innerPad: CGFloat = 5
+                let segW = max(1, (lastTabBarRect.width - innerPad * 2) / CGFloat(Tab.allCases.count))
+                let continuousIdx = Float((cx - segW * 0.5 - (lastTabBarRect.minX + innerPad)) / segW)
+                if continuousIdx.isFinite {
+                    tabIndicatorSpring.snap(to: max(0, min(Float(Tab.allCases.count - 1), continuousIdx)))
+                }
+            }
+            if cancelled {
+                if let beforeTab, activeTab != beforeTab {
+                    switchTab(beforeTab)
+                } else {
+                    tabIndicatorSpring.animate(to: Float(activeTab.rawValue))
+                }
+            } else if !wasDragging, let tapTab,
+                      lastTabSegRects.indices.contains(tapTab.rawValue),
+                      lastTabSegRects[tapTab.rawValue].insetBy(dx: -8, dy: -10).contains(pointPt) {
+                if activeTab != tapTab {
+                    switchTab(tapTab)
+                } else {
+                    tabIndicatorSpring.animate(to: Float(activeTab.rawValue))
+                }
+            } else {
+                tabIndicatorSpring.animate(to: Float(activeTab.rawValue))
+            }
+            canvasView?.requestRender(immediateWake: true)
             return
         }
         if id == primaryTouchID {

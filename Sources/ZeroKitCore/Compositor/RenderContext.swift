@@ -8,6 +8,7 @@ import simd
 public final class RenderContext {
     public let atlas: GlyphAtlas
     public private(set) var viewportPt: CGSize = .zero
+    private var rootViewportPt: CGSize = .zero
     public private(set) var scale: Float = 2.0
     /// Host OS window appearance polarity (macOS NSAppearance / iOS UIUserInterfaceStyle).
     /// UI components & blocks should use `ctx.palette.isLight` or `ctx.ink(_:on:)` instead so custom themes and eras stay legible.
@@ -36,6 +37,8 @@ public final class RenderContext {
     @_spi(ZeroKitGPU) public private(set) var styleTransformSuspended: Bool = false
     /// Semantic ID of the control currently pressed with the pointer inside its bounds (set by host view).
     public var pressedElementID: String? = nil
+    /// Current pointer / touch position in logical viewport points (used for interactive Liquid Glass specular bloom).
+    public var pointerPositionPt: CGPoint? = nil
     /// When `true`, `finishScene()` automatically renders a macOS/iOS-calibrated keyboard focus ring on
     /// `defaultFocusRingLayer` around every focused, enabled, interactive `HitRegion` (unless `suppressDefaultFocusRing == true`).
     /// Reset to `false` at the start of every frame so controllers opt in explicitly without boilerplate.
@@ -282,6 +285,8 @@ public final class RenderContext {
     private var rawGlassRectsPx: [SIMD4<Float>] = []
     private var cutouts: [BehindWindowCutout] = []
     private var scrollEdgePocket: ScrollEdgePocketConfig?
+    private var scrollEdgePockets: [ScrollEdgePocketConfig] = []
+    private var liftLenses: [LiftLensRecord] = []
     public private(set) var hitRegions: [HitRegion] = []
     private var inspectorRedactedRegions: [HitRegion] = []
     private var sensitiveRegionIDs: Set<String> = []
@@ -385,9 +390,61 @@ public final class RenderContext {
         isLightModeOverride: Bool? = nil,
         placement: ScrollEdgePocketPlacement = .beforeGlassChrome
     ) {
-        didConfigureScrollEdgeEffect = true
+        setScrollEdgePocket(
+            edge: .top,
+            barHeightPt: barHeightPt,
+            pocketExtentPt: pocketExtentPt,
+            leadingInsetPt: leadingInsetPt,
+            trailingInsetPt: trailingInsetPt,
+            intensity: intensity,
+            maskSigmaPt: maskSigmaPt,
+            horizontalFeatherPt: horizontalFeatherPt,
+            tintColor: tintColor,
+            isLightModeOverride: isLightModeOverride,
+            placement: placement
+        )
+    }
+
+    public func setScrollEdgePocket(
+        edge: ScrollEdgePocketEdge,
+        barHeightPt: Float = 52,
+        pocketExtentPt: Float = 68,
+        leadingInsetPt: Float = 0,
+        trailingInsetPt: Float = 0,
+        intensity: Float,
+        maskSigmaPt: Float = 8.5,
+        horizontalFeatherPt: Float = 16.0,
+        tintColor: SIMD4<Float>? = nil,
+        isLightModeOverride: Bool? = nil,
+        placement: ScrollEdgePocketPlacement = .beforeGlassChrome
+    ) {
+        if edge == .top {
+            didConfigureScrollEdgeEffect = true
+        }
+        guard intensity.isFinite else { return }
         let clamped = max(0, min(1, intensity))
         guard clamped > 0.002 else { return }
+        let maxDimPt = max(1.0, Float(max(viewportPt.width, viewportPt.height)) * 2.0)
+        @inline(__always)
+        func sanitizeDim(_ v: Float, fallback: Float) -> Float {
+            guard v.isFinite else { return fallback }
+            return max(0, min(maxDimPt, v))
+        }
+        let safeBarH = sanitizeDim(barHeightPt, fallback: 52)
+        let safeExtent = sanitizeDim(pocketExtentPt, fallback: 0)
+        let safeLead = sanitizeDim(leadingInsetPt, fallback: 0)
+        let safeTrail = sanitizeDim(trailingInsetPt, fallback: 0)
+        let safeSigma = maskSigmaPt.isFinite ? max(0.5, min(64.0, maskSigmaPt)) : 8.5
+        let safeFeather = horizontalFeatherPt.isFinite ? max(0, min(maxDimPt, horizontalFeatherPt)) : 16.0
+        // Resolve semantic `.leading` / `.trailing` to physical screen edge under RTL.
+        let physicalEdge: ScrollEdgePocketEdge
+        if isRTL && edge == .leading {
+            physicalEdge = .trailing
+        } else if isRTL && edge == .trailing {
+            physicalEdge = .leading
+        } else {
+            physicalEdge = edge
+        }
         let effectiveLight = isLightModeOverride ?? palette.isLight
         // Calibrated to live macOS 27.2 `NSScrollPocket` (`66pt` total height on a `52pt` unified toolbar,
         // `ThinFilmBackgroundReplay` opacity `0.50`, crisp ~14-16pt fade below the toolbar).
@@ -395,25 +452,80 @@ public final class RenderContext {
             ? SIMD4<Float>(0.965, 0.968, 0.976, 0.46)
             : SIMD4<Float>(0.048, 0.052, 0.064, 0.44)
         if reduceTransparency {
-            // Respect Reduce Transparency with a crisp opaque gradient-free header scrim
-            let bandW = max(1, Float(viewportPt.width) - leadingInsetPt - trailingInsetPt)
+            // Respect Reduce Transparency with a crisp opaque gradient-free header/footer scrim
             let solidBg = effectiveLight ? SIMD3<Float>(0.96, 0.96, 0.97) : SIMD3<Float>(0.07, 0.07, 0.085)
+            let rtRect: CGRect
+            switch physicalEdge {
+            case .top:
+                let bandW = max(1, Float(viewportPt.width) - safeLead - safeTrail)
+                rtRect = CGRect(x: CGFloat(safeLead), y: 0, width: CGFloat(bandW), height: CGFloat(safeBarH))
+            case .bottom:
+                let bandW = max(1, Float(viewportPt.width) - safeLead - safeTrail)
+                rtRect = CGRect(x: CGFloat(safeLead), y: max(0, viewportPt.height - CGFloat(safeBarH)), width: CGFloat(bandW), height: CGFloat(safeBarH))
+            case .leading:
+                let bandH = max(1, Float(viewportPt.height) - safeLead - safeTrail)
+                rtRect = CGRect(x: 0, y: CGFloat(safeLead), width: CGFloat(safeBarH), height: CGFloat(bandH))
+            case .trailing:
+                let bandH = max(1, Float(viewportPt.height) - safeLead - safeTrail)
+                rtRect = CGRect(x: max(0, viewportPt.width - CGFloat(safeBarH)), y: CGFloat(safeLead), width: CGFloat(safeBarH), height: CGFloat(bandH))
+            }
             addRect(
-                CGRect(x: CGFloat(leadingInsetPt), y: 0, width: CGFloat(bandW), height: CGFloat(barHeightPt)),
+                rtRect,
                 fill: SIMD4<Float>(solidBg.x, solidBg.y, solidBg.z, 0.96 * clamped),
                 layer: placement == .afterGlassChrome ? .shellGlassChrome : .glassChrome
             )
             return
         }
-        scrollEdgePocket = ScrollEdgePocketConfig(
-            barHeightPt: barHeightPt,
-            pocketExtentPt: pocketExtentPt,
-            leadingInsetPt: leadingInsetPt,
-            trailingInsetPt: trailingInsetPt,
+        let cfg = ScrollEdgePocketConfig(
+            edge: physicalEdge,
+            barHeightPt: safeBarH,
+            pocketExtentPt: safeExtent,
+            leadingInsetPt: safeLead,
+            trailingInsetPt: safeTrail,
             intensity: clamped,
-            maskSigmaPt: maskSigmaPt,
-            horizontalFeatherPt: horizontalFeatherPt,
+            maskSigmaPt: safeSigma,
+            horizontalFeatherPt: safeFeather,
             tintColor: tintColor ?? defaultTint,
+            isLightModeOverride: isLightModeOverride,
+            placement: placement
+        )
+        if physicalEdge == .top {
+            scrollEdgePocket = cfg
+        }
+        if let existingIdx = scrollEdgePockets.firstIndex(where: { $0.edge == physicalEdge && $0.placement == placement }) {
+            scrollEdgePockets[existingIdx] = cfg
+        } else {
+            scrollEdgePockets.append(cfg)
+        }
+    }
+
+    /// Convenience helper to add a bottom scroll-edge pocket (for floating iOS/macOS bottom tab bars & docks)
+    /// without overwriting an existing top toolbar pocket.
+    public func configureBottomScrollEdgeEffect(
+        remainingScrollPt: CGFloat,
+        barHeightPt: CGFloat = 64,
+        rampDistancePt: CGFloat = 28,
+        leadingInsetPt: CGFloat = 0,
+        trailingInsetPt: CGFloat = 0,
+        horizontalFeatherPt: Float = 16.0,
+        tintColor: SIMD4<Float>? = nil,
+        isLightModeOverride: Bool? = nil,
+        placement: ScrollEdgePocketPlacement = .beforeGlassChrome
+    ) {
+        let clampedRamp = max(1, rampDistancePt)
+        let raw = Float(max(0, min(1, remainingScrollPt / clampedRamp)))
+        let intensity = raw * raw * (3 - 2 * raw)
+        guard intensity > 0.001, barHeightPt > 1 else { return }
+        setScrollEdgePocket(
+            edge: .bottom,
+            barHeightPt: Float(barHeightPt),
+            pocketExtentPt: Float(barHeightPt) + 18,
+            leadingInsetPt: Float(leadingInsetPt),
+            trailingInsetPt: Float(trailingInsetPt),
+            intensity: intensity,
+            maskSigmaPt: 9.5,
+            horizontalFeatherPt: horizontalFeatherPt,
+            tintColor: tintColor,
             isLightModeOverride: isLightModeOverride,
             placement: placement
         )
@@ -486,7 +598,54 @@ public final class RenderContext {
         pressedElementID: String? = nil,
         edrHeadroom: Float = 1.0
     ) {
+        beginFrame(
+            viewportPt: viewportPt,
+            scale: scale,
+            isLightMode: isLightMode,
+            time: time,
+            isRTL: isRTL,
+            leadingSafeAreaPt: leadingSafeAreaPt,
+            trailingSafeAreaPt: trailingSafeAreaPt,
+            topSafeAreaPt: topSafeAreaPt,
+            isWindowKey: isWindowKey,
+            textScale: textScale,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast,
+            reduceMotion: reduceMotion,
+            glassTintAmount: glassTintAmount,
+            behindWindowLuma: behindWindowLuma,
+            adaptiveGlassIsLight: adaptiveGlassIsLight,
+            systemAccentColor: systemAccentColor,
+            pressedElementID: pressedElementID,
+            pointerPositionPt: nil,
+            edrHeadroom: edrHeadroom
+        )
+    }
+
+    public func beginFrame(
+        viewportPt: CGSize,
+        scale: Float,
+        isLightMode: Bool,
+        time: Float = 0,
+        isRTL: Bool = false,
+        leadingSafeAreaPt: CGFloat = 0,
+        trailingSafeAreaPt: CGFloat = 0,
+        topSafeAreaPt: CGFloat = 0,
+        isWindowKey: Bool = true,
+        textScale: Float = 1.0,
+        reduceTransparency: Bool = false,
+        increaseContrast: Bool = false,
+        reduceMotion: Bool = false,
+        glassTintAmount: Float = 0.5,
+        behindWindowLuma: Float? = nil,
+        adaptiveGlassIsLight: Bool? = nil,
+        systemAccentColor: SIMD4<Float>? = nil,
+        pressedElementID: String? = nil,
+        pointerPositionPt: CGPoint?,
+        edrHeadroom: Float = 1.0
+    ) {
         self.viewportPt = viewportPt
+        self.rootViewportPt = viewportPt
         self.scale = max(1.0, scale)
         self.hostIsLightMode = isLightMode
         self.isRTL = isRTL
@@ -515,6 +674,7 @@ public final class RenderContext {
         self.styleTransform = nil
         self.styleTransformSuspended = false
         self.pressedElementID = pressedElementID
+        self.pointerPositionPt = pointerPositionPt
         self.activeLayer = .baseChrome
         self.subCanvasOffsetPt = .zero
         self.subCanvasZOrderOffset = 0
@@ -570,6 +730,8 @@ public final class RenderContext {
         rawGlassRectsPx.removeAll(keepingCapacity: true)
         cutouts.removeAll(keepingCapacity: true)
         scrollEdgePocket = nil
+        scrollEdgePockets.removeAll(keepingCapacity: true)
+        liftLenses.removeAll(keepingCapacity: true)
         didConfigureScrollEdgeEffect = false
         stage3D = .flat
         liquidField = .empty
@@ -1094,6 +1256,7 @@ public final class RenderContext {
         let intensity = raw * raw * (3 - 2 * raw)
         guard intensity > 0.001, barHeightPt > 1 else {
             scrollEdgePocket = nil
+            scrollEdgePockets.removeAll { $0.edge == .top && $0.placement == placement }
             return
         }
         let resolvedLeading = leadingInsetPt ?? (floatingSidebar ? 0 : leadingSafeAreaPt)
@@ -1328,6 +1491,8 @@ public final class RenderContext {
             glassBandsPx: bands,
             cutouts: cutouts,
             scrollEdgePocket: scrollEdgePocket,
+            scrollEdgePockets: scrollEdgePockets,
+            liftLenses: liftLenses,
             stage3D: stage3D,
             liquidField: liquidField,
             liquidFields: liquidFields,
@@ -1664,6 +1829,7 @@ public final class RenderContext {
         let savedOrderedVDCursors = orderedGroupVDCursors
         let savedBoundaryStacks = orderedGroupBoundaryStacks
         let glassStart = rawGlassRectsPx.count
+        let liftLensStart = liftLenses.count
         let cutoutStart = cutouts.count
         let hitStart = hitRegions.count
         let redactedStart = inspectorRedactedRegions.count
@@ -1720,6 +1886,9 @@ public final class RenderContext {
             orderedGroupBoundaryStacks = savedBoundaryStacks
             if rawGlassRectsPx.count > glassStart {
                 rawGlassRectsPx.removeLast(rawGlassRectsPx.count - glassStart)
+            }
+            if liftLenses.count > liftLensStart {
+                liftLenses.removeLast(liftLenses.count - liftLensStart)
             }
             if cutouts.count > cutoutStart {
                 cutouts.removeLast(cutouts.count - cutoutStart)
@@ -1937,6 +2106,32 @@ public final class RenderContext {
                     r = SIMD4<Float>(ncx - bw * 0.5, ncy - bh * 0.5, bw, bh)
                 }
                 rawGlassRectsPx[i] = r
+            }
+        }
+
+        if liftLensStart < liftLenses.count {
+            for i in liftLensStart..<liftLenses.count {
+                let rec = liftLenses[i]
+                var r = rec.roiRectPx
+                r.x += dxPx
+                r.y += dyPx
+                if hasLinearTransform {
+                    let cx = r.x + r.z * 0.5
+                    let cy = r.y + r.w * 0.5
+                    let rdx = cx - pivPx.x
+                    let rdy = cy - pivPx.y
+                    let ncx = pivPx.x + rdx * mCos - rdy * mSin
+                    let ncy = pivPx.y + rdx * mSin + rdy * mCos
+                    let bw = abs(r.z * mCos) + abs(r.w * mSin)
+                    let bh = abs(r.z * mSin) + abs(r.w * mCos)
+                    r = SIMD4<Float>(ncx - bw * 0.5, ncy - bh * 0.5, bw, bh)
+                }
+                liftLenses[i] = LiftLensRecord(
+                    hostLayer: rec.hostLayer,
+                    lensUIIndices: rec.lensUIIndices,
+                    excludeFromSnapshotUIIndices: rec.excludeFromSnapshotUIIndices,
+                    roiRectPx: r
+                )
             }
         }
 
@@ -2243,8 +2438,22 @@ public final class RenderContext {
         appendUI(inst, vibrancy: vibrancy, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
     }
 
-    /// Emits a clear refractive Liquid Glass control lens (macOS 27 `LiftLayer` for pressed Switches & Sliders).
-    /// Respects `reduceTransparency` by falling back cleanly to a crisp opaque elevated capsule.
+    /// Returns the next UI instance index that will be appended to `resolvedLayer(layer)`.
+    /// Used by Layer >= 3 controls (switches/sliders) so Pass 1.75 ROI snapshots skip the fading opaque thumb.
+    @inline(__always)
+    public func currentUIIndex(for layer: RenderLayer? = nil) -> Int {
+        let targetLayer = resolvedLayer(layer, defaultLayer: .baseChrome)
+        return layerUI[targetLayer.rawValue].count
+    }
+
+    /// Emits a clear refractive Liquid Glass control lens (macOS 27 `LiftLayer` for pressed Switches, Sliders,
+    /// Tab Bars, and Glass Segmented Controls).
+    ///
+    /// - When `selfRefractingBackdrop == true` (for controls sitting on `.glassChrome` / `.overlay` / `.shell*`),
+    ///   records a `LiftLensRecord` so `Compositor` runs a tiny Pass 1.75 ROI prepass (zero cost when idle) and
+    ///   draws the lens AFTER the host layer's glyphs, genuinely refracting the parent glass bar, track, and text!
+    /// - Under `reduceTransparency`: `.controlKnob` emits a crisp opaque capsule fallback, while `.selectionPill`
+    ///   returns immediately so it never hides tab bar labels underneath.
     public func addClearGlassLens(
         _ rectPt: CGRect,
         radiusPt: Float,
@@ -2254,7 +2463,44 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
+        addClearGlassLens(
+            rectPt,
+            radiusPt: radiusPt,
+            tint: tint,
+            strength: strength,
+            opacity: opacity,
+            style: .controlKnob,
+            clipPt: clipPt,
+            layer: layer
+        )
+    }
+
+    public func addClearGlassLens(
+        _ rectPt: CGRect,
+        radiusPt: Float,
+        tint: SIMD4<Float> = .zero,
+        strength: Float = 1.0,
+        opacity: Float = 1.0,
+        style: LiftLensStyle,
+        selfRefractingBackdrop: Bool = false,
+        dispersion: Float = 0.0,
+        magnification: Float = 0.0,
+        stretch: SIMD2<Float> = .zero,
+        shadowSigmaPt: Float? = nil,
+        shadowOffsetYPt: Float? = nil,
+        shadowAlpha: Float? = nil,
+        excludeFromSnapshotIndices: [Int] = [],
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard rectPt.origin.x.isFinite, rectPt.origin.y.isFinite,
+              rectPt.width.isFinite, rectPt.height.isFinite,
+              radiusPt.isFinite, strength.isFinite, opacity.isFinite else { return }
+        let effOpacity = opacity * activeOpacity
+        guard rectPt.width > 0.5, rectPt.height > 0.5, effOpacity > 0.002 else { return }
+        if style == .selectionPill && (!isWindowKey || suppressesGlassLiftLens || reduceTransparency) {
+            return
+        }
         let targetLayer = resolvedPostBlurLayer(layer)
         let isLight = palette.isLight
         if reduceTransparency {
@@ -2267,19 +2513,139 @@ public final class RenderContext {
             addRect(rectPt, radiusPt: radiusPt, fill: opaqueFill, border: borderCol, borderWidthPt: 1.0, opacity: opacity, continuous: true, clipPt: clipPt, layer: targetLayer)
             return
         }
-        let rectPx = toPx(rectPt)
+        let sx = stretch.x.isFinite ? max(-0.22, min(0.28, stretch.x)) : 0
+        let sy = stretch.y.isFinite ? max(-0.22, min(0.28, stretch.y)) : 0
+        let finalRectPt: CGRect
+        if abs(sx) > 1e-4 || abs(sy) > 1e-4 {
+            let nw = max(4, rectPt.width * CGFloat(1.0 + sx))
+            let nh = max(4, rectPt.height * CGFloat(1.0 + sy))
+            finalRectPt = CGRect(x: rectPt.midX - nw * 0.5, y: rectPt.midY - nh * 0.5, width: nw, height: nh)
+        } else {
+            finalRectPt = rectPt
+        }
+        let finalRadiusPt = min(radiusPt * (1.0 + sy * 0.5), Float(min(finalRectPt.width, finalRectPt.height) * 0.5))
+        let rawRectPx = toPx(finalRectPt)
         let clipPx = toClipPx(clipPt)
-        guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
+        guard appendClippedGlassBandPx(rawRectPx, clipPx: clipPx) else { return }
+
+        var deferredIndices: [Int] = []
+        if selfRefractingBackdrop, let sig = shadowSigmaPt, let sa = shadowAlpha, sig > 0.1, sa > 0.001 {
+            let shIdx = layerUI[targetLayer.rawValue].count
+            addSoftShadow(
+                finalRectPt,
+                radiusPt: finalRadiusPt,
+                sigmaPt: sig,
+                offsetYPt: shadowOffsetYPt ?? 2.5,
+                color: SIMD4<Float>(0, 0, 0, sa),
+                opacity: opacity,
+                occluderOpaque: false,
+                clipPt: clipPt,
+                layer: targetLayer
+            )
+            if layerUI[targetLayer.rawValue].count > shIdx {
+                deferredIndices.append(shIdx)
+            }
+        }
+
+        let lensIdx = layerUI[targetLayer.rawValue].count
         let inst = UIInstanceGPU(
-            rect: rectPx,
+            rect: rawRectPx,
             clipRect: clipPx,
             fillColor: tint,
             borderColor: .zero,
-            params0: SIMD4<Float>(radiusPt * scale, 0, 7.0, opacity),
+            params0: SIMD4<Float>(finalRadiusPt * scale, 0, 7.0, opacity),
             params1: SIMD4<Float>(isLight ? 1.0 : 0.0, strength, time, scale),
-            params2: SIMD4<Float>(increaseContrast ? 1.0 : 0.0, 0, 0, 0)
+            params2: SIMD4<Float>(
+                increaseContrast ? 1.0 : 0.0,
+                selfRefractingBackdrop ? 1.0 : 0.0,
+                style.rawValue,
+                dispersion.isFinite ? max(0, min(0.35, dispersion)) : 0
+            ),
+            params3: SIMD4<Float>(
+                magnification.isFinite ? max(0, min(0.25, magnification)) : 0,
+                glassTintAmount,
+                appleGlassXDRFactor,
+                sx
+            ),
+            params4: .zero
         )
         appendUI(inst, layer: targetLayer)
+
+        if selfRefractingBackdrop {
+            deferredIndices.append(lensIdx)
+            let padPx = ceilf(18.0 * scale)
+            // Always clamp global `rawRectPx` against the root viewport (never `withSubCanvas`'s `viewportOverridePt`).
+            let vpW = Float(rootViewportPt.width) * scale
+            let vpH = Float(rootViewportPt.height) * scale
+            let roiX0 = rawRectPx.x - padPx
+            let roiY0 = rawRectPx.y - padPx
+            let roiX1 = rawRectPx.x + rawRectPx.z + padPx
+            let roiY1 = rawRectPx.y + rawRectPx.w + padPx
+            if roiX0.isFinite && roiY0.isFinite && roiX1.isFinite && roiY1.isFinite && vpW.isFinite && vpH.isFinite {
+                let cX0 = max(0, min(vpW, roiX0))
+                let cY0 = max(0, min(vpH, roiY0))
+                let cX1 = max(cX0, min(vpW, roiX1))
+                let cY1 = max(cY0, min(vpH, roiY1))
+                if (cX1 - cX0) >= 2.0 && (cY1 - cY0) >= 2.0 {
+                    let roi = SIMD4<Float>(cX0, cY0, cX1 - cX0, cY1 - cY0)
+                    liftLenses.append(LiftLensRecord(
+                        hostLayer: targetLayer.rawValue,
+                        lensUIIndices: deferredIndices,
+                        excludeFromSnapshotUIIndices: excludeFromSnapshotIndices,
+                        roiRectPx: roi
+                    ))
+                }
+            }
+        }
+    }
+
+    /// High-level macOS 26/27 / iOS 26/27 `LiftLayer` glass lens helper for tab bars, segmented controls,
+    /// and post-Pass-0 switches/sliders. Automatically enables ROI self-refraction (`Pass 1.75`) so the
+    /// lifted lens refracts its parent glass capsule, track bezel, and labels without reading `dstTex`.
+    public func addLiftLens(
+        _ rectPt: CGRect,
+        radiusPt: Float,
+        style: LiftLensStyle = .selectionPill,
+        lift: Float = 1.0,
+        stretch: SIMD2<Float> = .zero,
+        dispersion: Float = 0.0,
+        magnification: Float = 0.0,
+        tint: SIMD4<Float> = .zero,
+        strength: Float = 1.0,
+        shadowSigmaPt: Float? = nil,
+        shadowOffsetYPt: Float? = nil,
+        shadowAlpha: Float? = nil,
+        excludeFromSnapshotIndices: [Int] = [],
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        let clampedLift = lift.isFinite ? max(0, min(1, lift)) : 0
+        guard clampedLift > 0.004 else { return }
+        let isLight = palette.isLight
+        // Exact live macOS 27.0.1 `LiftLayer` drop shadow (`inputShadowOffset = (0, 8pt)`, `inputShadowRadius = 4pt`).
+        let defaultSig: Float = (style == .selectionPill) ? 5.5 : 5.0
+        let defaultOffY: Float = (style == .selectionPill) ? 6.0 : 5.5
+        let defaultAlpha: Float = (style == .selectionPill)
+            ? ((isLight ? 0.06 : 0.16) * clampedLift)
+            : ((isLight ? 0.06 : 0.16) * clampedLift)
+        addClearGlassLens(
+            rectPt,
+            radiusPt: radiusPt,
+            tint: tint,
+            strength: strength,
+            opacity: clampedLift,
+            style: style,
+            selfRefractingBackdrop: true,
+            dispersion: dispersion,
+            magnification: magnification,
+            stretch: stretch,
+            shadowSigmaPt: shadowSigmaPt ?? defaultSig,
+            shadowOffsetYPt: shadowOffsetYPt ?? defaultOffY,
+            shadowAlpha: shadowAlpha ?? defaultAlpha,
+            excludeFromSnapshotIndices: excludeFromSnapshotIndices,
+            clipPt: clipPt,
+            layer: layer
+        )
     }
 
     public func addLiquidGlass(
@@ -2296,6 +2662,48 @@ public final class RenderContext {
         isFloatingSidebar: Bool = false,
         drawsOuterBevel: Bool = true,
         edrSpecularBoost: Float? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        addLiquidGlass(
+            rectPt,
+            radiusPt: radiusPt,
+            tint: tint,
+            border: border,
+            borderWidthPt: borderWidthPt,
+            strength: strength,
+            opacity: opacity,
+            lightModeOverride: lightModeOverride,
+            isNested: isNested,
+            frostedOnly: frostedOnly,
+            isFloatingSidebar: isFloatingSidebar,
+            drawsOuterBevel: drawsOuterBevel,
+            edrSpecularBoost: edrSpecularBoost,
+            interactiveBloom: 0.0,
+            interactivePointerPt: nil,
+            interactiveRipple: 0.0,
+            clipPt: clipPt,
+            layer: layer
+        )
+    }
+
+    public func addLiquidGlass(
+        _ rectPt: CGRect,
+        radiusPt: Float,
+        tint: SIMD4<Float>? = nil,
+        border: SIMD4<Float>? = nil,
+        borderWidthPt: Float = 0.5,
+        strength: Float = 1.0,
+        opacity: Float = 1.0,
+        lightModeOverride: Float? = nil,
+        isNested: Bool = false,
+        frostedOnly: Bool = false,
+        isFloatingSidebar: Bool = false,
+        drawsOuterBevel: Bool = true,
+        edrSpecularBoost: Float? = nil,
+        interactiveBloom: Float,
+        interactivePointerPt: CGPoint? = nil,
+        interactiveRipple: Float = 0.0,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
@@ -2369,6 +2777,37 @@ public final class RenderContext {
             resolvedBorderColor = .zero
             resolvedBorderWidthPt = 0.0
         }
+        // `interactiveBloom` encoding (live macOS 27.0.1 `.glassEffect(.regular.interactive())` & `.buttonStyle(.glass)`):
+        // - `0.0`: rest (bit-identical 0.31/255 MAE rest glass)
+        // - `(0, 1]`: `.regular.interactive()` press (Sat 1.20 + `+0.016/0.008` shimmer + `R = 0.75*H` pointer glow)
+        // - `(1, 2]`: `.buttonStyle(.glass)` / toolbar press (`p = bloom - 1`, adding exact `±0.080` vibrant press wash)
+        // - `< 0`: pure post-release `1x -> 4x` expanding glow ripple (`interactiveRipple` in `(0, 1)`).
+        let clampedRipple = (isWindowKey && interactiveRipple.isFinite) ? max(0, min(1, interactiveRipple)) : 0.0
+        var safeBloom = (isWindowKey && interactiveBloom.isFinite) ? max(0, min(2, interactiveBloom)) : 0.0
+        if safeBloom <= 0.001 && clampedRipple > 0.001 && clampedRipple < 0.999 {
+            let fade = (1.0 - clampedRipple) * (1.0 - clampedRipple)
+            safeBloom = -fade
+        }
+        let packedPtrUV: Float
+        if abs(safeBloom) > 0.001 {
+            let u: Float
+            let v: Float
+            if let ptr = interactivePointerPt, ptr.x.isFinite, ptr.y.isFinite {
+                let globalMinX = rectPt.minX + subCanvasOffsetPt.x
+                let globalMinY = rectPt.minY + subCanvasOffsetPt.y
+                u = max(0, min(1, Float((ptr.x - globalMinX) / max(1, rectPt.width))))
+                v = max(0, min(1, Float((ptr.y - globalMinY) / max(1, rectPt.height))))
+            } else {
+                u = 0.5
+                v = 0.5
+            }
+            let u8 = floorf(u * 255.0 + 0.5)
+            let v8 = floorf(v * 255.0 + 0.5)
+            let r6 = floorf(clampedRipple * 63.0 + 0.5)
+            packedPtrUV = 1.0 + u8 + v8 * 256.0 + r6 * 65536.0
+        } else {
+            packedPtrUV = 0.0
+        }
         let inst = UIInstanceGPU(
             rect: rectPx,
             clipRect: clipPx,
@@ -2379,7 +2818,7 @@ public final class RenderContext {
             params1: SIMD4<Float>(lightModeOverride ?? (defaultLight ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, time, scale),
             params2: SIMD4<Float>(isNested ? 1.0 : 0.0, isFloatingSidebar ? 1.0 : 0.0, styleTransformSuspended ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0),
             params3: SIMD4<Float>(glassTintAmount, 1.0, safeEDRBoost, xdrFactor),
-            params4: SIMD4<Float>(isWindowKey ? 0.0 : 1.0, drawsOuterBevel ? 0.0 : 1.0, 0.0, 0.0)
+            params4: SIMD4<Float>(isWindowKey ? 0.0 : 1.0, drawsOuterBevel ? 0.0 : 1.0, safeBloom, packedPtrUV)
         )
         appendUI(inst, layer: targetLayer)
     }
