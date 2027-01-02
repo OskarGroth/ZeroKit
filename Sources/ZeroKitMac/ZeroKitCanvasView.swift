@@ -495,6 +495,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public private(set) var lastScrollEventInvertedFromDevice: Bool = false
     public var isContextMenuOpen: Bool { activeContextMenu != nil }
+    internal var hasActiveContextMenuBlocking: Bool {
+        if let menu = activeContextMenu { return !menu.isDismissing }
+        return false
+    }
     internal var activeContextMenu: ZeroKitContextMenuOverlay?
     private var contextMenuOriginModalZOrder: Int = 0
     private var lastReportedVisible: Bool?
@@ -660,12 +664,37 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public override var isFlipped: Bool { true }
     public override var wantsUpdateLayer: Bool { true }
+    public override var mouseDownCanMoveWindow: Bool {
+        if let zkw = window as? ZeroKitWindow, zkw.hasCustomWindowChrome {
+            return false
+        }
+        return super.mouseDownCanMoveWindow
+    }
     public override var acceptsFirstResponder: Bool { isKeyboardFocusable }
     public override func becomeFirstResponder() -> Bool {
         isKeyboardFocusable && super.becomeFirstResponder()
     }
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        behindWindowMode == .transparentOverlay ? true : super.acceptsFirstMouse(for: event)
+        if behindWindowMode == .transparentOverlay { return true }
+        if let event,
+           let zkw = window as? ZeroKitWindow,
+           zkw.hasCustomWindowChrome,
+           !zkw.hasBlockingModalOrContextMenu() {
+            let winTopLeft = CGPoint(x: event.locationInWindow.x, y: zkw.frame.height - event.locationInWindow.y)
+            guard !ZeroKitWindowStoplights.containsGroup(pointPt: winTopLeft, window: zkw) else {
+                return super.acceptsFirstMouse(for: event)
+            }
+            let pt = convert(event.locationInWindow, from: nil)
+            if let hit = lastScene?.hitTest(pointPt: pt, minZOrder: nil),
+               hit.isInteractive,
+               hit.role != .group {
+                return super.acceptsFirstMouse(for: event)
+            }
+            if controller?.isWindowDragRegion(pointPt: pt) == true {
+                return true
+            }
+        }
+        return super.acceptsFirstMouse(for: event)
     }
 
     /// Shared GPU pool (`GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, and shared `TexturePool`) backing this canvas.
@@ -1179,7 +1208,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             systemBackdropView?.removeFromSuperview()
             systemBackdropView = nil
             metalLayer.isOpaque = true
-            if managesWindowAppearance {
+            let ownsWindowChrome = (window as? ZeroKitWindow)?.hasCustomWindowChrome == true
+            if managesWindowAppearance && !ownsWindowChrome {
                 window?.isOpaque = true
                 if case .material(let mat) = behindWindowMode {
                     let c = mat.reduceTransparencyFill

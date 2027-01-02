@@ -483,6 +483,12 @@ public final class ZeroKitAccessibilityBridge {
               let region = element.region,
               elementCache[element.regionID] === element else { return nil }
         if let minZ = hostView?.activeModalMinZOrder, region.zOrder < minZ { return nil }
+        if let host = hostView,
+           let zkw = host.window as? ZeroKitWindow,
+           let blocker = zkw.blockingModalOrContextMenuCanvas(),
+           blocker !== host {
+            return nil
+        }
         if requireEnabled && !region.isEnabled { return nil }
         return region
     }
@@ -846,6 +852,16 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
         guard isValid, let r = region else { return false }
         switch selector {
         case #selector(accessibilityPerformPress):
+            if r.actionID.hasPrefix(ZeroKitWindowStoplights.actionPrefix) {
+                guard let host = hostView,
+                      !host.isHiddenOrHasHiddenAncestor,
+                      let zkw = host.window as? ZeroKitWindow,
+                      zkw.hasCustomWindowChrome,
+                      zkw.showsCustomStoplights,
+                      !zkw.hasBlockingModalOrContextMenu() else { return false }
+                let clipped = r.clipRectPt.map { r.screenBoundingRectPt.intersection($0) } ?? r.screenBoundingRectPt
+                return r.isEnabled && r.rawBodyScale > 0.001 && !clipped.isNull && clipped.width > 0 && clipped.height > 0
+            }
             return r.isInteractive && r.isEnabled
         case #selector(accessibilityPerformShowMenu):
             return r.supportsContextMenu && r.isEnabled
@@ -896,7 +912,23 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     public override func accessibilityPerformPress() -> Bool {
         guard let host = hostView,
               let r = bridge?.validateElement(self, requireEnabled: true),
-              r.isEnabled, r.isInteractive else { return false }
+              r.isEnabled else { return false }
+        if r.actionID.hasPrefix(ZeroKitWindowStoplights.actionPrefix) {
+            guard !host.isHiddenOrHasHiddenAncestor,
+                  host.controller?.modalMinZOrder == nil,
+                  host.controller?.isModalOverlayOpen != true,
+                  !host.hasActiveContextMenuBlocking,
+                  let zkw = host.window as? ZeroKitWindow,
+                  zkw.hasCustomWindowChrome,
+                  zkw.showsCustomStoplights,
+                  !zkw.hasBlockingModalOrContextMenu() else { return false }
+            let winPt = host.convert(r.screenCenterPt, to: nil)
+            guard zkw.canActivateRenderedStoplight(actionID: r.actionID, in: host, atWindowPoint: winPt) else {
+                return false
+            }
+            return ZeroKitWindowStoplights.handleAction(r.actionID, window: zkw)
+        }
+        guard r.isInteractive else { return false }
         host.performAccessibilityPress(regionID: r.id, actionID: r.actionID, centerPt: r.screenCenterPt)
         return true
     }
